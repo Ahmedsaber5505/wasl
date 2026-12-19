@@ -1,0 +1,389 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.ChatMessage
+import com.example.ui.theme.Emerald600
+import com.example.ui.theme.Gold600
+import com.example.ui.theme.Mint400
+
+val WaslQuickReactions = listOf("❤️", "👍", "😂", "😮", "🙏", "🔥")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MessageActionsSheet(
+    message: ChatMessage,
+    isMine: Boolean,
+    onDismiss: () -> Unit,
+    onReact: (String) -> Unit,
+    onReply: () -> Unit,
+    onPin: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            // Quick Emoji Reaction Row
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WaslQuickReactions.forEach { emoji ->
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable { onReact(emoji); onDismiss() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(text = emoji, fontSize = 24.sp)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            SheetActionItem(Icons.AutoMirrored.Filled.Reply, "رد على الرسالة") {
+                onReply()
+                onDismiss()
+            }
+            SheetActionItem(
+                Icons.Filled.PushPin,
+                if (message.pinned) "إلغاء تثبيت الرسالة" else "تثبيت الرسالة في الأعلى",
+            ) {
+                onPin()
+                onDismiss()
+            }
+            if (isMine && !message.deleted) {
+                SheetActionItem(Icons.Filled.Edit, "تعديل الرسالة") {
+                    onEdit()
+                    onDismiss()
+                }
+                SheetActionItem(
+                    Icons.Filled.DeleteOutline,
+                    "حذف الرسالة",
+                    tint = MaterialTheme.colorScheme.error,
+                ) {
+                    onDelete()
+                    onDismiss()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetActionItem(
+    icon: ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Text(label, style = MaterialTheme.typography.titleSmall, color = tint)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AttachMenuSheet(
+    onDismiss: () -> Unit,
+    onPickPoll: () -> Unit,
+    onPickChecklist: () -> Unit,
+    onPickLocation: () -> Unit,
+    onPickEvent: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 30.dp),
+        ) {
+            Text(
+                text = "إرسال محتوى تفاعلي",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                AttachTile(Icons.Filled.Poll, "تصويت", Emerald600) {
+                    onDismiss(); onPickPoll()
+                }
+                AttachTile(Icons.Filled.Checklist, "قائمة مهام", Gold600) {
+                    onDismiss(); onPickChecklist()
+                }
+                AttachTile(Icons.Filled.LocationOn, "موقع", Color(0xFF2B6CB0)) {
+                    onDismiss(); onPickLocation()
+                }
+                AttachTile(Icons.Filled.Event, "موعد", Color(0xFF8B4C70)) {
+                    onDismiss(); onPickEvent()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachTile(
+    icon: ImageVector,
+    label: String,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(color.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(28.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreatePollSheet(
+    onDismiss: () -> Unit,
+    onSubmit: (question: String, options: List<String>) -> Unit,
+) {
+    var question by remember { mutableStateOf("") }
+    val options = remember { mutableStateListOf("", "") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("إنشاء تصويت حي", style = MaterialTheme.typography.headlineSmall)
+            OutlinedTextField(
+                value = question,
+                onValueChange = { question = it.take(180) },
+                label = { Text("السؤال") },
+                placeholder = { Text("مثال: أين نجتمع يوم الخميس؟") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("poll_question_input"),
+            )
+            options.forEachIndexed { idx, opt ->
+                OutlinedTextField(
+                    value = opt,
+                    onValueChange = { options[idx] = it.take(80) },
+                    label = { Text("خيار ${idx + 1}") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (options.size < 4) {
+                TextButton(onClick = { options.add("") }) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("إضافة خيار آخر")
+                }
+            }
+            val validOptions = options.map { it.trim() }.filter { it.isNotEmpty() }
+            Button(
+                onClick = { onSubmit(question.trim(), validOptions); onDismiss() },
+                enabled = question.isNotBlank() && validOptions.size >= 2,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("send_poll_button"),
+            ) {
+                Text("إرسال التصويت")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreateChecklistSheet(
+    onDismiss: () -> Unit,
+    onSubmit: (title: String, items: List<String>) -> Unit,
+) {
+    var title by remember { mutableStateOf("") }
+    val items = remember { mutableStateListOf("", "") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("قائمة مهام تعاونية", style = MaterialTheme.typography.headlineSmall)
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it.take(120) },
+                label = { Text("عنوان القائمة") },
+                placeholder = { Text("مثال: تجهيزات الرحلة") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            items.forEachIndexed { idx, item ->
+                OutlinedTextField(
+                    value = item,
+                    onValueChange = { items[idx] = it.take(100) },
+                    label = { Text("مهمة ${idx + 1}") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (items.size < 6) {
+                TextButton(onClick = { items.add("") }) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("إضافة مهمة")
+                }
+            }
+            val validItems = items.map { it.trim() }.filter { it.isNotEmpty() }
+            Button(
+                onClick = { onSubmit(title.trim(), validItems); onDismiss() },
+                enabled = title.isNotBlank() && validItems.isNotEmpty(),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+            ) {
+                Text("إرسال القائمة")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreateCardMessageSheet(
+    titleLabel: String,
+    placeholder: String,
+    buttonLabel: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(titleLabel, style = MaterialTheme.typography.headlineSmall)
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(240) },
+                placeholder = { Text(placeholder) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = { onSubmit(text.trim()); onDismiss() },
+                enabled = text.isNotBlank(),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+            ) {
+                Text(buttonLabel)
+            }
+        }
+    }
+}

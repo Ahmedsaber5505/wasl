@@ -1,0 +1,413 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.ActiveCallSession
+import com.example.data.CallDirection
+import com.example.data.CallLogEntry
+import com.example.data.CallType
+import com.example.data.ChatFilter
+import com.example.data.ChatListItem
+import com.example.data.ChatMessage
+import com.example.data.ChatPref
+import com.example.data.ChatThread
+import com.example.data.DirectoryEntry
+import com.example.data.MessageType
+import com.example.data.StatusPost
+import com.example.data.ThemeMode
+import com.example.data.UiState
+import com.example.data.UserProfile
+import com.example.data.WallpaperStyle
+import com.example.data.WaslPreferences
+import com.example.data.WaslRepository
+import com.example.data.friendlyErrorMessage
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WaslViewModel(
+    private val repository: WaslRepository,
+    private val preferences: WaslPreferences,
+    val currentUserId: String,
+    private val firebaseUser: FirebaseUser,
+) : ViewModel() {
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val _selectedChatId = MutableStateFlow<String?>(null)
+    val selectedChatId: StateFlow<String?> = _selectedChatId.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _selectedFilter = MutableStateFlow(ChatFilter.ALL)
+    val selectedFilter: StateFlow<ChatFilter> = _selectedFilter.asStateFlow()
+
+    private val _showArchived = MutableStateFlow(false)
+    val showArchived: StateFlow<Boolean> = _showArchived.asStateFlow()
+
+    private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
+    val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
+
+    val themeMode: StateFlow<ThemeMode> = preferences.themeMode.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = ThemeMode.LIGHT,
+    )
+
+    val wallpaperStyle: StateFlow<WallpaperStyle> = preferences.wallpaperStyle.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = WallpaperStyle.ARABESQUE,
+    )
+
+    val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile(currentUserId)
+        .asUiState("profile")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val chatsState: StateFlow<UiState<List<ChatListItem>>> = combine(
+        repository.observeChats(currentUserId),
+        repository.observeChatPrefs(currentUserId),
+    ) { chats, prefs ->
+        chats.map { chat ->
+            ChatListItem(chat = chat, pref = prefs[chat.id] ?: ChatPref())
+        }.sortedWith(
+            compareByDescending<ChatListItem> { it.pref.pinned }
+                .thenByDescending { it.chat.updatedAt?.seconds ?: it.chat.createdAt?.seconds ?: 0L }
+        )
+    }.asUiState("chats")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val directoryState: StateFlow<UiState<List<DirectoryEntry>>> = repository.observeDirectory()
+        .asUiState("directory")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val statusesState: StateFlow<UiState<List<StatusPost>>> = repository.observeStatuses()
+        .asUiState("statuses")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val callsState: StateFlow<UiState<List<CallLogEntry>>> = repository.observeCalls(currentUserId)
+        .asUiState("calls")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val messagesState: StateFlow<UiState<List<ChatMessage>>> = _selectedChatId
+        .flatMapLatest { chatId ->
+            if (chatId.isNullOrBlank()) {
+                flowOf<UiState<List<ChatMessage>>>(UiState.Success(emptyList()))
+            } else {
+                repository.observeMessages(chatId).asUiState("messages:$chatId")
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    init {
+        viewModelScope.launch {
+            repository.ensureUserInitialized(firebaseUser).onFailure { error ->
+                _events.tryEmit(friendlyErrorMessage(error))
+            }
+        }
+    }
+
+    val currentDisplayName: String
+        get() = (profileState.value as? UiState.Success)?.data?.displayName?.takeIf { it.isNotBlank() }
+            ?: firebaseUser.displayName?.takeIf { it.isNotBlank() }
+            ?: "مستخدم وصل"
+
+    val currentPhotoUrl: String
+        get() = (profileState.value as? UiState.Success)?.data?.photoUrl?.takeIf { it.isNotBlank() }
+            ?: firebaseUser.photoUrl?.toString().orEmpty()
+
+    private fun <T> Flow<T>.asUiState(label: String): Flow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Stream error in $label", rootError)
+                emit(UiState.Error(friendlyErrorMessage(rootError)))
+            }
+
+    fun selectChat(chatId: String?) {
+        _selectedChatId.value = chatId
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setFilter(filter: ChatFilter) {
+        _selectedFilter.value = filter
+    }
+
+    fun toggleShowArchived() {
+        _showArchived.value = !_showArchived.value
+    }
+
+    fun createDirectChat(peer: DirectoryEntry, onOpened: (String) -> Unit) {
+        viewModelScope.launch {
+            val defaultHours = (profileState.value as? UiState.Success)?.data?.defaultDisappearHours ?: 0L
+            repository.createDirectChat(peer, defaultHours)
+                .onSuccess { chatId -> onOpened(chatId) }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun createGroupChat(title: String, memberUids: List<String>, disappearHours: Long, onOpened: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.createGroupChat(title, memberUids, disappearHours)
+                .onSuccess { chatId -> onOpened(chatId) }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun toggleChatPin(item: ChatListItem) {
+        viewModelScope.launch {
+            repository.toggleChatPref(item.chat.id, item.pref, pinned = !item.pref.pinned)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun toggleChatMute(item: ChatListItem) {
+        viewModelScope.launch {
+            repository.toggleChatPref(item.chat.id, item.pref, muted = !item.pref.muted)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun toggleChatArchive(item: ChatListItem) {
+        viewModelScope.launch {
+            repository.toggleChatPref(item.chat.id, item.pref, archived = !item.pref.archived)
+                .onSuccess {
+                    _events.tryEmit(if (!item.pref.archived) "تمت أرشفة المحادثة" else "تمت استعادة المحادثة")
+                }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun toggleChatUnread(item: ChatListItem) {
+        viewModelScope.launch {
+            repository.toggleChatPref(item.chat.id, item.pref, unread = !item.pref.unread)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun clearUnread(item: ChatListItem) {
+        if (!item.pref.unread) return
+        viewModelScope.launch {
+            repository.toggleChatPref(item.chat.id, item.pref, unread = false)
+        }
+    }
+
+    fun updateDisappearTimer(chatId: String, hours: Long) {
+        viewModelScope.launch {
+            repository.updateChatDisappearTimer(chatId, hours)
+                .onSuccess {
+                    val label = when (hours) {
+                        24L -> "24 ساعة"
+                        168L -> "7 أيام"
+                        else -> "متوقفة"
+                    }
+                    _events.tryEmit("الرسائل المؤقتة: $label")
+                }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun deleteChat(chatId: String, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteChat(chatId)
+                .onSuccess {
+                    if (_selectedChatId.value == chatId) _selectedChatId.value = null
+                    _events.tryEmit("تم حذف المحادثة")
+                    onDeleted()
+                }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun sendMessage(
+        chat: ChatThread,
+        messageType: MessageType,
+        text: String,
+        replyTo: ChatMessage? = null,
+        voiceDurationSec: Long = 0L,
+        localAudioPath: String = "",
+        pollOptions: List<String> = emptyList(),
+        checklistItems: List<String> = emptyList(),
+    ) {
+        viewModelScope.launch {
+            repository.sendMessage(
+                chat = chat,
+                senderName = currentDisplayName,
+                messageType = messageType,
+                text = text,
+                replyTo = replyTo,
+                voiceDurationSec = voiceDurationSec,
+                localAudioPath = localAudioPath,
+                pollOptions = pollOptions,
+                checklistItems = checklistItems,
+            ).onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun toggleReaction(chatId: String, message: ChatMessage, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleReaction(chatId, message, emoji)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun votePoll(chatId: String, message: ChatMessage, optionIndex: Int) {
+        viewModelScope.launch {
+            repository.votePoll(chatId, message, optionIndex)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun toggleChecklistItem(chatId: String, message: ChatMessage, itemIndex: Int) {
+        viewModelScope.launch {
+            repository.toggleChecklistItem(chatId, message, itemIndex)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun togglePinMessage(chatId: String, message: ChatMessage) {
+        viewModelScope.launch {
+            repository.togglePinMessage(chatId, message)
+                .onSuccess {
+                    _events.tryEmit(if (!message.pinned) "تم تثبيت الرسالة" else "تم إلغاء التثبيت")
+                }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun editMessage(chatId: String, messageId: String, newText: String) {
+        viewModelScope.launch {
+            repository.editMessage(chatId, messageId, newText)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun deleteMessage(chatId: String, messageId: String) {
+        viewModelScope.launch {
+            repository.softDeleteMessage(chatId, messageId)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun postStatus(caption: String, paletteIndex: Int, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.postStatus(currentDisplayName, currentPhotoUrl, caption, paletteIndex)
+                .onSuccess {
+                    _events.tryEmit("تم نشر حالتك بنجاح")
+                    onDone()
+                }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun toggleStatusLike(status: StatusPost) {
+        viewModelScope.launch {
+            repository.toggleStatusLike(status)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun deleteStatus(statusId: String) {
+        viewModelScope.launch {
+            repository.deleteStatus(statusId)
+                .onSuccess { _events.tryEmit("تم حذف الحالة") }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun startCall(peerId: String, peerName: String, peerPhotoUrl: String, callType: CallType) {
+        _activeCall.value = ActiveCallSession(
+            peerId = peerId,
+            peerName = peerName,
+            peerPhotoUrl = peerPhotoUrl,
+            callType = callType,
+        )
+    }
+
+    fun endCall() {
+        val session = _activeCall.value ?: return
+        val durationSec = ((System.currentTimeMillis() - session.startTimeMillis) / 1000L).coerceAtLeast(1L)
+        _activeCall.value = null
+        viewModelScope.launch {
+            repository.logCall(
+                peerId = session.peerId,
+                peerName = session.peerName,
+                peerPhotoUrl = session.peerPhotoUrl,
+                callType = session.callType,
+                direction = CallDirection.OUTGOING,
+                durationSec = durationSec,
+            ).onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun deleteCall(callId: String) {
+        viewModelScope.launch {
+            repository.deleteCall(callId)
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun updateProfile(
+        displayName: String,
+        bio: String,
+        handle: String,
+        showLastSeen: Boolean,
+        showReadReceipts: Boolean,
+        defaultDisappearHours: Long,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            repository.updateProfile(
+                displayName = displayName,
+                bio = bio,
+                handle = handle,
+                showLastSeen = showLastSeen,
+                showReadReceipts = showReadReceipts,
+                defaultDisappearHours = defaultDisappearHours,
+            ).onSuccess {
+                _events.tryEmit("تم حفظ الإعدادات بنجاح")
+                onDone()
+            }.onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { preferences.setThemeMode(mode) }
+    }
+
+    fun setWallpaperStyle(style: WallpaperStyle) {
+        viewModelScope.launch { preferences.setWallpaperStyle(style) }
+    }
+
+    private companion object {
+        const val TAG = "WaslVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}

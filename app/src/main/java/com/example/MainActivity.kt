@@ -1,0 +1,381 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.ThemeMode
+import com.example.data.UiState
+import com.example.data.WaslPreferences
+import com.example.data.WaslRepository
+import com.example.data.performSignOut
+import com.example.ui.WaslViewModel
+import com.example.ui.screens.ActiveCallOverlay
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CallsScreen
+import com.example.ui.screens.ChatRoomScreen
+import com.example.ui.screens.ChatsListScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StatusesScreen
+import com.example.ui.theme.WaslTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+
+private enum class WaslTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String,
+) {
+    CHATS("الدردشات", Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chats"),
+    STATUSES("الحالات", Icons.Filled.DataUsage, Icons.Outlined.DataUsage, "nav_statuses"),
+    CALLS("المكالمات", Icons.Filled.Call, Icons.Outlined.Call, "nav_calls"),
+    SETTINGS("الإعدادات", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            WaslAppRoot()
+        }
+    }
+}
+
+@Composable
+private fun WaslAppRoot() {
+    val context = LocalContext.current
+    val preferences = remember(context) { WaslPreferences(context.applicationContext) }
+    val themeMode by preferences.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.LIGHT)
+    val darkTheme = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    WaslTheme(darkTheme = darkTheme) {
+        val user = currentUser
+        if (user == null) {
+            AuthScreen(
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+            )
+        } else {
+            key(user.uid) {
+                WaslAuthenticatedShell(
+                    firebaseUser = user,
+                    onSignedOut = { currentUser = null },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaslAuthenticatedShell(
+    firebaseUser: FirebaseUser,
+    onSignedOut: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: WaslViewModel = viewModel(
+        key = firebaseUser.uid,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(databaseId)
+                WaslViewModel(
+                    repository = WaslRepository(db),
+                    preferences = WaslPreferences(app),
+                    currentUserId = firebaseUser.uid,
+                    firebaseUser = firebaseUser,
+                )
+            }
+        },
+    )
+
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val chatsState by viewModel.chatsState.collectAsStateWithLifecycle()
+    val directoryState by viewModel.directoryState.collectAsStateWithLifecycle()
+    val statusesState by viewModel.statusesState.collectAsStateWithLifecycle()
+    val callsState by viewModel.callsState.collectAsStateWithLifecycle()
+    val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
+    val selectedChatId by viewModel.selectedChatId.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val showArchived by viewModel.showArchived.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val wallpaperStyle by viewModel.wallpaperStyle.collectAsStateWithLifecycle()
+    val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var currentTab by remember { mutableStateOf(WaslTab.CHATS) }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val selectedChat = (chatsState as? UiState.Success)?.data
+        ?.firstOrNull { it.chat.id == selectedChatId }
+        ?.chat
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (selectedChat != null) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets(0),
+            ) { innerPadding ->
+                Box(modifier = Modifier.padding(innerPadding)) {
+                    ChatRoomScreen(
+                        chat = selectedChat,
+                        messagesState = messagesState,
+                        currentUserId = firebaseUser.uid,
+                        themeMode = themeMode,
+                        wallpaperStyle = wallpaperStyle,
+                        onBack = { viewModel.selectChat(null) },
+                        onSendMessage = { type, text, replyTo, duration, audioPath, pollOpts, checklistItems ->
+                            viewModel.sendMessage(
+                                chat = selectedChat,
+                                messageType = type,
+                                text = text,
+                                replyTo = replyTo,
+                                voiceDurationSec = duration,
+                                localAudioPath = audioPath,
+                                pollOptions = pollOpts,
+                                checklistItems = checklistItems,
+                            )
+                        },
+                        onToggleReaction = { msg, emoji -> viewModel.toggleReaction(selectedChat.id, msg, emoji) },
+                        onVotePoll = { msg, idx -> viewModel.votePoll(selectedChat.id, msg, idx) },
+                        onToggleChecklist = { msg, idx -> viewModel.toggleChecklistItem(selectedChat.id, msg, idx) },
+                        onTogglePin = { msg -> viewModel.togglePinMessage(selectedChat.id, msg) },
+                        onEditMessage = { msgId, newText -> viewModel.editMessage(selectedChat.id, msgId, newText) },
+                        onDeleteMessage = { msgId -> viewModel.deleteMessage(selectedChat.id, msgId) },
+                        onUpdateDisappearTimer = { hours -> viewModel.updateDisappearTimer(selectedChat.id, hours) },
+                        onDeleteChat = { viewModel.deleteChat(selectedChat.id) },
+                        onStartCall = { type ->
+                            viewModel.startCall(selectedChat.id, selectedChat.title, selectedChat.peerPhotoUrl, type)
+                        },
+                        onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                    )
+                }
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useRail = maxWidth >= 600.dp
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    containerColor = MaterialTheme.colorScheme.background,
+                    bottomBar = {
+                        if (!useRail) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 3.dp,
+                            ) {
+                                WaslTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                            )
+                                        },
+                                        label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                                        modifier = Modifier.testTag(tab.tag),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .windowInsetsPadding(WindowInsets.statusBars),
+                    ) {
+                        if (useRail) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                            ) {
+                                WaslTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                            )
+                                        },
+                                        label = { Text(tab.label) },
+                                        modifier = Modifier.testTag(tab.tag),
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                            label = "wasl_tab_transition",
+                            modifier = Modifier.weight(1f),
+                        ) { tab ->
+                            when (tab) {
+                                WaslTab.CHATS -> {
+                                    ChatsListScreen(
+                                        chatsState = chatsState,
+                                        directoryState = directoryState,
+                                        currentUserId = firebaseUser.uid,
+                                        searchQuery = searchQuery,
+                                        selectedFilter = selectedFilter,
+                                        showArchived = showArchived,
+                                        onSearchChange = viewModel::setSearchQuery,
+                                        onFilterChange = viewModel::setFilter,
+                                        onToggleArchived = viewModel::toggleShowArchived,
+                                        onOpenChat = { item ->
+                                            viewModel.clearUnread(item)
+                                            viewModel.selectChat(item.chat.id)
+                                        },
+                                        onCreateDirectChat = { peer ->
+                                            viewModel.createDirectChat(peer) { chatId ->
+                                                viewModel.selectChat(chatId)
+                                            }
+                                        },
+                                        onCreateGroupChat = { title, members, hours ->
+                                            viewModel.createGroupChat(title, members, hours) { chatId ->
+                                                viewModel.selectChat(chatId)
+                                            }
+                                        },
+                                        onTogglePin = viewModel::toggleChatPin,
+                                        onToggleMute = viewModel::toggleChatMute,
+                                        onToggleArchive = viewModel::toggleChatArchive,
+                                        onToggleUnread = viewModel::toggleChatUnread,
+                                        onDeleteChat = { item -> viewModel.deleteChat(item.chat.id) },
+                                    )
+                                }
+                                WaslTab.STATUSES -> {
+                                    StatusesScreen(
+                                        statusesState = statusesState,
+                                        currentUserId = firebaseUser.uid,
+                                        currentDisplayName = viewModel.currentDisplayName,
+                                        currentPhotoUrl = viewModel.currentPhotoUrl,
+                                        onPostStatus = { caption, palette -> viewModel.postStatus(caption, palette) },
+                                        onToggleLike = viewModel::toggleStatusLike,
+                                        onDeleteStatus = viewModel::deleteStatus,
+                                    )
+                                }
+                                WaslTab.CALLS -> {
+                                    CallsScreen(
+                                        callsState = callsState,
+                                        directoryState = directoryState,
+                                        onStartCall = viewModel::startCall,
+                                        onDeleteCall = viewModel::deleteCall,
+                                    )
+                                }
+                                WaslTab.SETTINGS -> {
+                                    SettingsScreen(
+                                        profileState = profileState,
+                                        fallbackName = viewModel.currentDisplayName,
+                                        fallbackPhoto = viewModel.currentPhotoUrl,
+                                        themeMode = themeMode,
+                                        wallpaperStyle = wallpaperStyle,
+                                        onSetThemeMode = viewModel::setThemeMode,
+                                        onSetWallpaperStyle = viewModel::setWallpaperStyle,
+                                        onUpdateProfile = { name, bio, handle, lastSeen, readReceipts, disappear ->
+                                            viewModel.updateProfile(name, bio, handle, lastSeen, readReceipts, disappear)
+                                        },
+                                        onSignOut = {
+                                            performSignOut(credentialManager, scope, onSignedOut)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        activeCall?.let { session ->
+            ActiveCallOverlay(
+                session = session,
+                onEndCall = viewModel::endCall,
+            )
+        }
+    }
+}

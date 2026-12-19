@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile including PII such as email.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "handle": { "type": "string", "description": "Public Wasl handle." },
+        "bio": { "type": "string", "description": "Short personal bio or status message." },
+        "email": { "type": "string", "description": "Private Google account email." },
+        "photoUrl": { "type": "string", "description": "Avatar photo URL." },
+        "online": { "type": "boolean", "description": "Online presence flag." },
+        "showLastSeen": { "type": "boolean", "description": "Privacy toggle for last seen visibility." },
+        "showReadReceipts": { "type": "boolean", "description": "Privacy toggle for read receipts." },
+        "defaultDisappearHours": { "type": "integer", "description": "Default disappearing message duration in hours (0, 24, 168)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "handle", "bio", "online", "showLastSeen", "showReadReceipts", "defaultDisappearHours", "createdAt", "updatedAt"]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Public contact discovery card without PII (no email or phone).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Display name." },
+        "handle": { "type": "string", "description": "Searchable handle." },
+        "bio": { "type": "string", "description": "Short public bio." },
+        "photoUrl": { "type": "string", "description": "Avatar URL." },
+        "online": { "type": "boolean", "description": "Online flag." },
+        "discoverable": { "type": "boolean", "description": "True when listed in Wasl contact discovery." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "handle", "bio", "online", "discoverable", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Conversation thread metadata for direct, group, or saved-notes chats.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Conversation title." },
+        "chatType": { "type": "string", "enum": ["DIRECT", "GROUP", "SELF"], "description": "Thread type." },
+        "memberUids": { "type": "array", "description": "Bounded list of participant UIDs (1..20)." },
+        "peerName": { "type": "string", "description": "Secondary participant display name for direct chats." },
+        "peerPhotoUrl": { "type": "string", "description": "Secondary participant avatar URL." },
+        "createdBy": { "type": "string", "description": "Creator UID." },
+        "lastMessageText": { "type": "string", "description": "Preview of the latest message." },
+        "lastMessageSenderId": { "type": "string", "description": "UID of the sender of the latest message." },
+        "pinnedMessageId": { "type": "string", "description": "ID of pinned message inside chat." },
+        "pinnedMessageText": { "type": "string", "description": "Preview of pinned message." },
+        "disappearHours": { "type": "integer", "description": "Disappearing message timer (0, 24, 168)." },
+        "accentIndex": { "type": "integer", "description": "Accent palette index (0..5)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "chatType", "memberUids", "createdBy", "lastMessageText", "lastMessageSenderId", "disappearHours", "accentIndex", "createdAt", "updatedAt"]
+    },
+    "ChatPref": {
+      "title": "ChatPref",
+      "description": "Private per-user chat organization flags.",
+      "type": "object",
+      "properties": {
+        "pinned": { "type": "boolean", "description": "Pinned to top of chat list." },
+        "muted": { "type": "boolean", "description": "Notifications muted." },
+        "archived": { "type": "boolean", "description": "Moved to archive." },
+        "unread": { "type": "boolean", "description": "Marked unread." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["pinned", "muted", "archived", "unread", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a chat with denormalized memberUids for flat rule evaluation.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "Parent chat document ID." },
+        "senderId": { "type": "string", "description": "Sender Firebase Auth UID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "memberUids": { "type": "array", "description": "Denormalized participant UIDs (1..20)." },
+        "messageType": { "type": "string", "enum": ["TEXT", "VOICE", "POLL", "CHECKLIST", "LOCATION", "EVENT"], "description": "Rich message type." },
+        "text": { "type": "string", "description": "Main message text or title." },
+        "replyToId": { "type": "string", "description": "Quoted message ID." },
+        "replyToSender": { "type": "string", "description": "Quoted sender name." },
+        "replyToText": { "type": "string", "description": "Quoted message preview." },
+        "voiceDurationSec": { "type": "integer", "description": "Duration of voice note in seconds." },
+        "localAudioPath": { "type": "string", "description": "Local cached file path for recorded voice playback." },
+        "pollOptions": { "type": "array", "description": "Poll option strings (max 4)." },
+        "pollVotes": { "type": "object", "description": "Map of voter UID to selected option index string." },
+        "checklistItems": { "type": "array", "description": "Checklist item texts (max 8)." },
+        "checklistDone": { "type": "array", "description": "Completed checklist item indices as strings." },
+        "reactions": { "type": "object", "description": "Map of user UID to emoji reaction." },
+        "pinned": { "type": "boolean", "description": "Whether message is pinned in chat." },
+        "edited": { "type": "boolean", "description": "Whether message was edited." },
+        "deleted": { "type": "boolean", "description": "Soft-delete tombstone flag." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "messageType", "text", "pinned", "edited", "deleted", "createdAt", "updatedAt"]
+    },
+    "StatusPost": {
+      "title": "StatusPost",
+      "description": "Text-styled status story update visible to authenticated Wasl users.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Author Firebase Auth UID." },
+        "authorName": { "type": "string", "description": "Author display name." },
+        "authorPhotoUrl": { "type": "string", "description": "Author avatar URL." },
+        "caption": { "type": "string", "description": "Status message body." },
+        "paletteIndex": { "type": "integer", "description": "Gradient card theme index (0..5)." },
+        "visible": { "type": "boolean", "description": "Active visibility flag." },
+        "likedBy": { "type": "array", "description": "Bounded list of UIDs who liked this status." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["authorId", "authorName", "caption", "paletteIndex", "visible", "likedBy", "createdAt", "updatedAt"]
+    },
+    "CallLogEntry": {
+      "title": "CallLogEntry",
+      "description": "User-private audio/video call log entry.",
+      "type": "object",
+      "properties": {
+        "peerId": { "type": "string", "description": "Peer user UID or ID." },
+        "peerName": { "type": "string", "description": "Peer display name." },
+        "peerPhotoUrl": { "type": "string", "description": "Peer avatar URL." },
+        "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"], "description": "Call media type." },
+        "direction": { "type": "string", "enum": ["OUTGOING", "INCOMING", "MISSED"], "description": "Call direction." },
+        "durationSec": { "type": "integer", "description": "Call duration in seconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["peerId", "peerName", "callType", "direction", "durationSec", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile isolated by owner UID."
+    },
+    "/users/{userId}/chatPrefs/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatPref" },
+      "description": "Private per-user chat pin/mute/archive/unread flags."
+    },
+    "/users/{userId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallLogEntry" },
+      "description": "Private call log history scoped to owner UID."
+    },
+    "/directory/{userId}": {
+      "schema": { "$ref": "#/entities/DirectoryEntry" },
+      "description": "Public contact discovery directory with no PII."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Conversation threads scoped to memberUids."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a chat with denormalized memberUids."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusPost" },
+      "description": "Status story updates visible to signed-in users."
+    }
+  }
+}

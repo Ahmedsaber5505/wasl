@@ -1,0 +1,169 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class ChatType { DIRECT, GROUP, SELF }
+
+enum class MessageType { TEXT, VOICE, POLL, CHECKLIST, LOCATION, EVENT }
+
+enum class CallType { AUDIO, VIDEO }
+
+enum class CallDirection { OUTGOING, INCOMING, MISSED }
+
+enum class ChatFilter { ALL, UNREAD, PINNED, GROUPS, DISAPPEARING }
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class WallpaperStyle { ARABESQUE, MINIMAL, SOFT_EMERALD }
+
+inline fun <reified T : Enum<T>> safeEnumValueOf(raw: String?, default: T): T =
+    enumValues<T>().firstOrNull { it.name == raw } ?: default
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val bio: String = "",
+    val email: String = "",
+    val photoUrl: String = "",
+    val online: Boolean = true,
+    val showLastSeen: Boolean = true,
+    val showReadReceipts: Boolean = true,
+    val defaultDisappearHours: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DirectoryEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val bio: String = "",
+    val photoUrl: String = "",
+    val online: Boolean = true,
+    val discoverable: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatThread(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val chatType: String = ChatType.DIRECT.name,
+    val memberUids: List<String> = emptyList(),
+    val peerName: String = "",
+    val peerPhotoUrl: String = "",
+    val createdBy: String = "",
+    val lastMessageText: String = "",
+    val lastMessageSenderId: String = "",
+    val pinnedMessageId: String = "",
+    val pinnedMessageText: String = "",
+    val disappearHours: Long = 0L,
+    val accentIndex: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val typeEnum: ChatType get() = safeEnumValueOf(chatType, ChatType.DIRECT)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChatPref(
+    @DocumentId val id: String = "",
+    val pinned: Boolean = false,
+    val muted: Boolean = false,
+    val archived: Boolean = false,
+    val unread: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val memberUids: List<String> = emptyList(),
+    val messageType: String = MessageType.TEXT.name,
+    val text: String = "",
+    val replyToId: String = "",
+    val replyToSender: String = "",
+    val replyToText: String = "",
+    val voiceDurationSec: Long = 0L,
+    val localAudioPath: String = "",
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: Map<String, String> = emptyMap(),
+    val checklistItems: List<String> = emptyList(),
+    val checklistDone: List<String> = emptyList(),
+    val reactions: Map<String, String> = emptyMap(),
+    val pinned: Boolean = false,
+    val edited: Boolean = false,
+    val deleted: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val typeEnum: MessageType get() = safeEnumValueOf(messageType, MessageType.TEXT)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StatusPost(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorPhotoUrl: String = "",
+    val caption: String = "",
+    val paletteIndex: Long = 0L,
+    val visible: Boolean = true,
+    val likedBy: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallLogEntry(
+    @DocumentId val id: String = "",
+    val peerId: String = "",
+    val peerName: String = "",
+    val peerPhotoUrl: String = "",
+    val callType: String = CallType.AUDIO.name,
+    val direction: String = CallDirection.OUTGOING.name,
+    val durationSec: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+) {
+    val callTypeEnum: CallType get() = safeEnumValueOf(callType, CallType.AUDIO)
+    val directionEnum: CallDirection get() = safeEnumValueOf(direction, CallDirection.OUTGOING)
+}
+
+data class ChatListItem(
+    val chat: ChatThread,
+    val pref: ChatPref = ChatPref(),
+)
+
+data class ActiveCallSession(
+    val peerId: String,
+    val peerName: String,
+    val peerPhotoUrl: String,
+    val callType: CallType,
+    val startTimeMillis: Long = System.currentTimeMillis(),
+)

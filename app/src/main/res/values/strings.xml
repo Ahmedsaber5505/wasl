@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">وصل Wasl</string>
+    <string name="wasl_tagline">مراسلة أسرع، أذكى، وأكثر خصوصية</string>
+    <string name="sign_in_with_google">المتابعة بحساب Google</string>
+    <string name="tab_chats">الدردشات</string>
+    <string name="tab_statuses">الحالات</string>
+    <string name="tab_calls">المكالمات</string>
+    <string name="tab_settings">الإعدادات</string>
+    <string name="search_placeholder">ابحث في المحادثات أو الأشخاص…</string>
+    <string name="filter_all">الكل</string>
+    <string name="filter_unread">غير مقروءة</string>
+    <string name="filter_pinned">مثبّتة</string>
+    <string name="filter_groups">المجموعات</string>
+    <string name="filter_disappearing">مؤقتة</string>
+    <string name="saved_notes_title">ملاحظاتي المحفوظة</string>
+    <string name="empty_chats_title">ابدأ أول محادثة على وصل</string>
+    <string name="empty_chats_subtitle">أنشئ محادثة جماعية، تواصل مع أصدقائك، أو دوّن ملاحظاتك السحابية.</string>
+    <string name="new_chat">محادثة جديدة</string>
+    <string name="new_group">مجموعة جديدة</string>
+    <string name="new_status">حالة جديدة</string>
+    <string name="message_placeholder">اكتب رسالة…</string>
+    <string name="disappearing_off">إيقاف</string>
+    <string name="disappearing_24h">24 ساعة</string>
+    <string name="disappearing_7d">7 أيام</string>
+    <string name="sign_out">تسجيل الخروج</string>
+</resources>

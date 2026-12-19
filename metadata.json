@@ -1,0 +1,6 @@
+{
+  "name": "وصل Wasl",
+  "description": "تطبيق مراسلة فورية عصرية وسريعة مع خصوصية عالية وتفاعلات وتنظيم ذكي للمحادثات",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
