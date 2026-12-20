@@ -458,7 +458,6 @@ class WaslRepository(private val db: FirebaseFirestore) {
         val path = "chats/$chatId/messages"
         emitAll(
             db.collection("chats").document(chatId).collection("messages")
-                .whereEqualTo("chatId", chatId)
                 .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { snap ->
@@ -664,8 +663,6 @@ class WaslRepository(private val db: FirebaseFirestore) {
             val snap = db.collection("chats").document(chatId)
                 .collection("messages").document(messageId)
                 .collection("fileChunks")
-                .whereEqualTo("chatId", chatId)
-                .whereEqualTo("messageId", messageId)
                 .whereArrayContains("memberUids", uid)
                 .get()
                 .await()

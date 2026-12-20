@@ -70,6 +70,8 @@ fun friendlyErrorMessage(exception: Throwable): String {
             "تم بلوغ حد الاستخدام اليومي المجاني لقاعدة البيانات، سيتم التجديد غداً."
         msg.contains("PERMISSION_DENIED", ignoreCase = true) ->
             "تعذّر إتمام العملية بسبب صلاحيات الوصول. يرجى المحاولة مجدداً."
+        msg.contains("FAILED_PRECONDITION", ignoreCase = true) ->
+            "تحتاج قاعدة البيانات إلى تحديث الفهرس. يرجى المحاولة بعد قليل."
         msg.contains("UNAVAILABLE", ignoreCase = true) || msg.contains("offline", ignoreCase = true) ->
             "لا يوجد اتصال بالإنترنت حالياً. تحقق من الشبكة وحاول مجدداً."
         else -> "حدث خطأ غير متوقع، يرجى المحاولة مرة أخرى."

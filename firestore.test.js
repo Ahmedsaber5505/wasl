@@ -235,13 +235,22 @@ test("Messages enforce denormalized memberUids, sender edits, and reactions", as
     })
   );
 
-  // Aligned query succeeds
+  // Aligned query succeeds (no composite index required)
   await assertSucceeds(
     bobDb
       .collection("chats")
       .doc("chat_1")
       .collection("messages")
-      .where("chatId", "==", "chat_1")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Non-member list query denied
+  await assertFails(
+    charlieDb
+      .collection("chats")
+      .doc("chat_1")
+      .collection("messages")
       .where("memberUids", "array-contains", BOB_UID)
       .get()
   );
@@ -457,7 +466,7 @@ test("PDF messages and immutable fileChunks enforce member isolation and bounds"
     })
   );
 
-  // Member can list and get chunks
+  // Member can list and get chunks (no composite index required)
   await assertSucceeds(
     bobDb
       .collection("chats")
@@ -465,8 +474,6 @@ test("PDF messages and immutable fileChunks enforce member isolation and bounds"
       .collection("messages")
       .doc("pdf_1")
       .collection("fileChunks")
-      .where("chatId", "==", "chat_pdf")
-      .where("messageId", "==", "pdf_1")
       .where("memberUids", "array-contains", BOB_UID)
       .get()
   );

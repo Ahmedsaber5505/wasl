@@ -255,7 +255,7 @@ service cloud.firestore {
       // ---- /chats/{chatId}/messages/{messageId} (Flat denormalized memberUids check) ----
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && resource.data.chatId == chatId && request.auth.uid in resource.data.memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
         allow create: if isSignedIn() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
@@ -285,7 +285,7 @@ service cloud.firestore {
         // ---- /chats/{chatId}/messages/{messageId}/fileChunks/{chunkId} (Immutable chunked PDF payload) ----
         match /fileChunks/{chunkId} {
           allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && isValidId(chunkId) && request.auth.uid in existing().memberUids;
-          allow list: if isSignedIn() && resource.data.chatId == chatId && resource.data.messageId == messageId && request.auth.uid in resource.data.memberUids;
+          allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
           allow create: if isSignedIn() &&
                            isValidId(chatId) &&
                            isValidId(messageId) &&

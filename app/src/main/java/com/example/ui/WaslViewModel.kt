@@ -95,21 +95,42 @@ class WaslViewModel(
         .asUiState("profile")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
+    private val directoryFlow: Flow<List<DirectoryEntry>> = repository.observeDirectory()
+
+    val directoryState: StateFlow<UiState<List<DirectoryEntry>>> = directoryFlow
+        .asUiState("directory")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
     val chatsState: StateFlow<UiState<List<ChatListItem>>> = combine(
         repository.observeChats(currentUserId),
         repository.observeChatPrefs(currentUserId),
-    ) { chats, prefs ->
+        directoryState,
+    ) { chats, prefs, dirUi ->
+        val directoryById = (dirUi as? UiState.Success)?.data
+            ?.associateBy { it.userId }
+            .orEmpty()
         chats.map { chat ->
-            ChatListItem(chat = chat, pref = prefs[chat.id] ?: ChatPref())
+            val resolvedChat = if (chat.chatType == com.example.data.ChatType.DIRECT.name) {
+                val peerUid = chat.memberUids.firstOrNull { it != currentUserId }
+                val peer = peerUid?.let { directoryById[it] }
+                if (peer != null) {
+                    chat.copy(
+                        title = peer.displayName.ifBlank { chat.title },
+                        peerName = peer.displayName.ifBlank { chat.peerName },
+                        peerPhotoUrl = peer.photoUrl.ifBlank { chat.peerPhotoUrl },
+                    )
+                } else {
+                    chat
+                }
+            } else {
+                chat
+            }
+            ChatListItem(chat = resolvedChat, pref = prefs[chat.id] ?: ChatPref())
         }.sortedWith(
             compareByDescending<ChatListItem> { it.pref.pinned }
                 .thenByDescending { it.chat.updatedAt?.seconds ?: it.chat.createdAt?.seconds ?: 0L }
         )
     }.asUiState("chats")
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
-
-    val directoryState: StateFlow<UiState<List<DirectoryEntry>>> = repository.observeDirectory()
-        .asUiState("directory")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
     val statusesState: StateFlow<UiState<List<StatusPost>>> = repository.observeStatuses()
