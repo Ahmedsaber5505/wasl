@@ -415,3 +415,92 @@ test("First-time get() on non-existent own directory doc and chat doc succeeds",
       })
   );
 });
+
+test("PDF messages and immutable fileChunks enforce member isolation and bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate(3000);
+
+  const msgRef = aliceDb.collection("chats").doc("chat_pdf").collection("messages").doc("pdf_1");
+  const chunkRef = msgRef.collection("fileChunks").doc("0");
+
+  await assertSucceeds(
+    chunkRef.set({
+      chatId: "chat_pdf",
+      messageId: "pdf_1",
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      chunkIndex: 0,
+      dataBase64: "JVBERi0xLjQK",
+      createdAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    msgRef.set({
+      chatId: "chat_pdf",
+      senderId: ALICE_UID,
+      senderName: "سارة",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "PDF",
+      text: "report.pdf",
+      fileName: "report.pdf",
+      fileSizeBytes: 12000,
+      fileChunkCount: 1,
+      localFilePath: "",
+      pinned: false,
+      edited: false,
+      deleted: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Member can list and get chunks
+  await assertSucceeds(
+    bobDb
+      .collection("chats")
+      .doc("chat_pdf")
+      .collection("messages")
+      .doc("pdf_1")
+      .collection("fileChunks")
+      .where("chatId", "==", "chat_pdf")
+      .where("messageId", "==", "pdf_1")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Non-member cannot read chunk
+  await assertFails(
+    charlieDb
+      .collection("chats")
+      .doc("chat_pdf")
+      .collection("messages")
+      .doc("pdf_1")
+      .collection("fileChunks")
+      .doc("0")
+      .get()
+  );
+
+  // Chunks are immutable (update denied)
+  await assertFails(
+    chunkRef.update({
+      dataBase64: "AAAA",
+    })
+  );
+
+  // Invalid chunkIndex denied
+  await assertFails(
+    msgRef.collection("fileChunks").doc("7").set({
+      chatId: "chat_pdf",
+      messageId: "pdf_1",
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      chunkIndex: 7,
+      dataBase64: "JVBERi0xLjQK",
+      createdAt: ts,
+    })
+  );
+});
+

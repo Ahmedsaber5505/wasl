@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,9 +51,11 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Videocam
@@ -93,6 +96,7 @@ import com.example.data.ChatMessage
 import com.example.data.ChatThread
 import com.example.data.ChatType
 import com.example.data.MessageType
+import com.example.data.PdfFileManager
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.VoiceAudioManager
@@ -139,6 +143,10 @@ fun ChatRoomScreen(
     onDeleteChat: () -> Unit,
     onStartCall: (CallType) -> Unit,
     onShowMessage: (String) -> Unit,
+    isUploadingPdf: Boolean = false,
+    downloadingPdfIds: Set<String> = emptySet(),
+    onSendPdf: (Uri, ChatMessage?) -> Unit = { _, _ -> },
+    onOpenPdf: (ChatMessage, Boolean) -> Unit = { _, _ -> },
 ) {
     BackHandler(onBack = onBack)
 
@@ -184,6 +192,15 @@ fun ChatRoomScreen(
     var showChecklistSheet by remember { mutableStateOf(false) }
     var showLocationSheet by remember { mutableStateOf(false) }
     var showEventSheet by remember { mutableStateOf(false) }
+
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onSendPdf(uri, replyingTo)
+            replyingTo = null
+        }
+    }
 
     val listState = rememberLazyListState()
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
@@ -361,6 +378,7 @@ fun ChatRoomScreen(
                                 isDark = isDark,
                                 currentUserId = currentUserId,
                                 isPlayingVoice = playingMessageId == msg.id,
+                                isDownloadingPdf = msg.id in downloadingPdfIds,
                                 onToggleVoice = {
                                     if (msg.localAudioPath.isBlank()) {
                                         onShowMessage("التسجيل الصوتي محفوظ على جهاز المُرسل فقط.")
@@ -374,12 +392,39 @@ fun ChatRoomScreen(
                                         }
                                     }
                                 },
+                                onOpenPdf = { share -> onOpenPdf(msg, share) },
                                 onVotePoll = { idx -> onVotePoll(msg, idx) },
                                 onToggleChecklist = { idx -> onToggleChecklist(msg, idx) },
                                 onLongPressOrTap = { actionMessage = msg },
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // PDF Upload Progress Bar
+        AnimatedVisibility(visible = isUploadingPdf) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "جارٍ رفع وإرسال ملف PDF…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
@@ -613,6 +658,7 @@ fun ChatRoomScreen(
     if (showAttachSheet) {
         AttachMenuSheet(
             onDismiss = { showAttachSheet = false },
+            onPickPdf = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
             onPickPoll = { showPollSheet = true },
             onPickChecklist = { showChecklistSheet = true },
             onPickLocation = { showLocationSheet = true },
@@ -668,7 +714,9 @@ private fun MessageBubble(
     isDark: Boolean,
     currentUserId: String,
     isPlayingVoice: Boolean,
+    isDownloadingPdf: Boolean,
     onToggleVoice: () -> Unit,
+    onOpenPdf: (Boolean) -> Unit,
     onVotePoll: (Int) -> Unit,
     onToggleChecklist: (Int) -> Unit,
     onLongPressOrTap: () -> Unit,
@@ -930,6 +978,75 @@ private fun MessageBubble(
                                 Column {
                                     Text("موعد وتذكير", style = MaterialTheme.typography.labelSmall, color = metaColor)
                                     Text(message.text, style = MaterialTheme.typography.bodyMedium, color = textColor, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        MessageType.PDF -> {
+                            val displayName = message.fileName.ifBlank { message.text }.ifBlank { "document.pdf" }
+                            val sizeLabel = PdfFileManager.formatFileSize(message.fileSizeBytes)
+                            Surface(
+                                onClick = { onOpenPdf(false) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isMine) Color.Black.copy(alpha = 0.16f)
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pdf_message_card"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFFC53030).copy(alpha = if (isMine) 0.30f else 0.14f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isDownloadingPdf) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.dp,
+                                                color = if (isMine) Color.White else Color(0xFFC53030),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.PictureAsPdf,
+                                                contentDescription = "ملف PDF",
+                                                tint = if (isMine) Color(0xFFFFC1C1) else Color(0xFFC53030),
+                                                modifier = Modifier.size(26.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = textColor,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = if (isDownloadingPdf) "جارٍ تنزيل الملف…" else "$sizeLabel • اضغط للفتح",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = metaColor,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onOpenPdf(true) },
+                                        enabled = !isDownloadingPdf,
+                                        modifier = Modifier.testTag("pdf_share_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
+                                            contentDescription = "مشاركة ملف PDF",
+                                            tint = if (isMine) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

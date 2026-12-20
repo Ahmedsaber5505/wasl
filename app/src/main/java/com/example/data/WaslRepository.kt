@@ -1,5 +1,7 @@
 package com.example.data
 
+import android.content.Context
+import android.util.Base64
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
@@ -11,12 +13,15 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 
 class WaslRepository(private val db: FirebaseFirestore) {
@@ -489,6 +494,7 @@ class WaslRepository(private val db: FirebaseFirestore) {
             MessageType.CHECKLIST -> "قائمة مهام: $cleanText"
             MessageType.LOCATION -> "موقع: $cleanText"
             MessageType.EVENT -> "موعد: $cleanText"
+            MessageType.PDF -> "ملف PDF: $cleanText"
             MessageType.TEXT -> cleanText
         }.take(300)
 
@@ -539,6 +545,155 @@ class WaslRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendPdfMessage(
+        context: Context,
+        chat: ChatThread,
+        senderName: String,
+        pickedPdf: PickedPdf,
+        replyTo: ChatMessage? = null,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        if (pickedPdf.sizeBytes <= 0L || pickedPdf.sizeBytes > PdfFileManager.MAX_PDF_BYTES) {
+            return Result.failure(IllegalArgumentException("الحد الأقصى لحجم ملف PDF هو 3.5 ميجابايت"))
+        }
+        val msgRef = db.collection("chats").document(chat.id).collection("messages").document()
+        val chatRef = db.collection("chats").document(chat.id)
+        val safeMembers = if (uid in chat.memberUids) chat.memberUids else (chat.memberUids + uid).distinct().take(20)
+        val safeFileName = pickedPdf.fileName.take(150).ifBlank { "document.pdf" }
+        val preview = "ملف PDF: $safeFileName".take(300)
+
+        val chunks = withContext(Dispatchers.Default) {
+            val bytes = pickedPdf.bytes
+            val step = PdfFileManager.CHUNK_RAW_BYTES
+            val encoded = mutableListOf<String>()
+            var offset = 0
+            while (offset < bytes.size) {
+                val end = (offset + step).coerceAtMost(bytes.size)
+                val slice = bytes.copyOfRange(offset, end)
+                encoded.add(Base64.encodeToString(slice, Base64.NO_WRAP))
+                offset = end
+            }
+            encoded
+        }
+        if (chunks.size > 7) {
+            return Result.failure(IllegalArgumentException("الحد الأقصى لحجم ملف PDF هو 3.5 ميجابايت"))
+        }
+
+        val uploadedChunkRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        var currentOp = OperationType.CREATE
+        var currentPath = msgRef.path
+        return try {
+            chunks.forEachIndexed { idx, base64 ->
+                val chunkRef = msgRef.collection("fileChunks").document(idx.toString())
+                currentPath = chunkRef.path
+                currentOp = OperationType.CREATE
+                val chunkPayload = mapOf(
+                    "chatId" to chat.id,
+                    "messageId" to msgRef.id,
+                    "senderId" to uid,
+                    "memberUids" to safeMembers,
+                    "chunkIndex" to idx.toLong(),
+                    "dataBase64" to base64,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+                chunkRef.set(chunkPayload).await()
+                uploadedChunkRefs.add(chunkRef)
+            }
+
+            val cachedFile = withContext(Dispatchers.IO) {
+                PdfFileManager.saveToCache(context, msgRef.id, pickedPdf.bytes)
+            }
+
+            val payload = mutableMapOf<String, Any>(
+                "chatId" to chat.id,
+                "senderId" to uid,
+                "senderName" to senderName.take(60).ifEmpty { "مستخدم وصل" },
+                "memberUids" to safeMembers,
+                "messageType" to MessageType.PDF.name,
+                "text" to safeFileName,
+                "fileName" to safeFileName,
+                "fileSizeBytes" to pickedPdf.sizeBytes,
+                "fileChunkCount" to chunks.size.toLong(),
+                "localFilePath" to cachedFile.absolutePath.take(500),
+                "pinned" to false,
+                "edited" to false,
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (replyTo != null) {
+                payload["replyToId"] = replyTo.id.take(128)
+                payload["replyToSender"] = replyTo.senderName.take(60)
+                payload["replyToText"] = replyTo.text.take(200)
+            }
+
+            currentPath = msgRef.path
+            currentOp = OperationType.CREATE
+            msgRef.set(payload).await()
+
+            currentPath = chatRef.path
+            currentOp = OperationType.UPDATE
+            chatRef.update(
+                mapOf(
+                    "lastMessageText" to preview,
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Best-effort cleanup of orphaned chunks on failure
+            uploadedChunkRefs.forEach { ref ->
+                try { ref.delete().await() } catch (_: Exception) { }
+            }
+            handleFirestoreError(e, currentOp, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadPdfBytes(chatId: String, messageId: String): Result<ByteArray> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val path = "chats/$chatId/messages/$messageId/fileChunks"
+        return try {
+            val snap = db.collection("chats").document(chatId)
+                .collection("messages").document(messageId)
+                .collection("fileChunks")
+                .whereEqualTo("chatId", chatId)
+                .whereEqualTo("messageId", messageId)
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+
+            if (snap.isEmpty) {
+                return Result.failure(IllegalStateException("ملف PDF غير متاح حالياً"))
+            }
+
+            val bytes = withContext(Dispatchers.Default) {
+                val sortedDocs = snap.documents.sortedBy { it.getLong("chunkIndex") ?: 0L }
+                val out = ByteArrayOutputStream()
+                sortedDocs.forEach { doc ->
+                    val b64 = doc.getString("dataBase64").orEmpty()
+                    if (b64.isNotEmpty()) {
+                        out.write(Base64.decode(b64, Base64.DEFAULT))
+                    }
+                }
+                out.toByteArray()
+            }
+            if (bytes.isEmpty()) {
+                Result.failure(IllegalStateException("تعذّر فك ترميز ملف PDF"))
+            } else {
+                Result.success(bytes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
             Result.failure(e)
         }
     }

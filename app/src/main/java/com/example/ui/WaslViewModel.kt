@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +16,7 @@ import com.example.data.ChatPref
 import com.example.data.ChatThread
 import com.example.data.DirectoryEntry
 import com.example.data.MessageType
+import com.example.data.PdfFileManager
 import com.example.data.StatusPost
 import com.example.data.ThemeMode
 import com.example.data.UiState
@@ -25,7 +28,9 @@ import com.example.data.friendlyErrorMessage
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +72,12 @@ class WaslViewModel(
 
     private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
     val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
+
+    private val _isUploadingPdf = MutableStateFlow(false)
+    val isUploadingPdf: StateFlow<Boolean> = _isUploadingPdf.asStateFlow()
+
+    private val _downloadingPdfIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingPdfIds: StateFlow<Set<String>> = _downloadingPdfIds.asStateFlow()
 
     val themeMode: StateFlow<ThemeMode> = preferences.themeMode.stateIn(
         scope = viewModelScope,
@@ -268,6 +279,82 @@ class WaslViewModel(
                 pollOptions = pollOptions,
                 checklistItems = checklistItems,
             ).onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
+    }
+
+    fun sendPdfMessage(
+        context: Context,
+        chat: ChatThread,
+        uri: Uri,
+        replyTo: ChatMessage? = null,
+    ) {
+        if (_isUploadingPdf.value) {
+            _events.tryEmit("جارٍ رفع ملف آخر حالياً، يرجى الانتظار.")
+            return
+        }
+        viewModelScope.launch {
+            _isUploadingPdf.value = true
+            try {
+                val appContext = context.applicationContext
+                val picked = PdfFileManager.readPdfFromUri(appContext, uri)
+                    .getOrElse { error ->
+                        _events.tryEmit(error.message ?: "تعذّر قراءة ملف PDF.")
+                        return@launch
+                    }
+                repository.sendPdfMessage(
+                    context = appContext,
+                    chat = chat,
+                    senderName = currentDisplayName,
+                    pickedPdf = picked,
+                    replyTo = replyTo,
+                ).onSuccess {
+                    _events.tryEmit("تم إرسال ملف PDF بنجاح")
+                }.onFailure {
+                    _events.tryEmit(friendlyErrorMessage(it))
+                }
+            } finally {
+                _isUploadingPdf.value = false
+            }
+        }
+    }
+
+    fun openOrSharePdf(
+        context: Context,
+        chatId: String,
+        message: ChatMessage,
+        share: Boolean = false,
+    ) {
+        if (message.id in _downloadingPdfIds.value) return
+        viewModelScope.launch {
+            val appContext = context.applicationContext
+            val cached = withContext(Dispatchers.IO) {
+                PdfFileManager.getCachedFile(appContext, message)
+            }
+            val file = if (cached != null) {
+                cached
+            } else {
+                _downloadingPdfIds.value = _downloadingPdfIds.value + message.id
+                try {
+                    val bytes = repository.downloadPdfBytes(chatId, message.id)
+                        .getOrElse { error ->
+                            _events.tryEmit(friendlyErrorMessage(error))
+                            return@launch
+                        }
+                    withContext(Dispatchers.IO) {
+                        PdfFileManager.saveToCache(appContext, message.id, bytes)
+                    }
+                } finally {
+                    _downloadingPdfIds.value = _downloadingPdfIds.value - message.id
+                }
+            }
+            val actionResult = if (share) {
+                PdfFileManager.sharePdf(appContext, file, message.fileName.ifBlank { message.text })
+            } else {
+                PdfFileManager.openPdf(appContext, file)
+            }
+            actionResult.onFailure { error ->
+                _events.tryEmit(error.message ?: "تعذّر فتح ملف PDF.")
+            }
         }
     }
 

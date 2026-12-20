@@ -175,6 +175,8 @@ private fun WaslAuthenticatedShell(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val wallpaperStyle by viewModel.wallpaperStyle.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+    val isUploadingPdf by viewModel.isUploadingPdf.collectAsStateWithLifecycle()
+    val downloadingPdfIds by viewModel.downloadingPdfIds.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var currentTab by remember { mutableStateOf(WaslTab.CHATS) }
@@ -227,6 +229,14 @@ private fun WaslAuthenticatedShell(
                             viewModel.startCall(selectedChat.id, selectedChat.title, selectedChat.peerPhotoUrl, type)
                         },
                         onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                        isUploadingPdf = isUploadingPdf,
+                        downloadingPdfIds = downloadingPdfIds,
+                        onSendPdf = { uri, replyTo ->
+                            viewModel.sendPdfMessage(context, selectedChat, uri, replyTo)
+                        },
+                        onOpenPdf = { msg, share ->
+                            viewModel.openOrSharePdf(context, selectedChat.id, msg, share)
+                        },
                     )
                 }
             }

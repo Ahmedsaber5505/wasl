@@ -14,7 +14,7 @@ sealed interface UiState<out T> {
 
 enum class ChatType { DIRECT, GROUP, SELF }
 
-enum class MessageType { TEXT, VOICE, POLL, CHECKLIST, LOCATION, EVENT }
+enum class MessageType { TEXT, VOICE, POLL, CHECKLIST, LOCATION, EVENT, PDF }
 
 enum class CallType { AUDIO, VIDEO }
 
@@ -110,6 +110,10 @@ data class ChatMessage(
     val replyToText: String = "",
     val voiceDurationSec: Long = 0L,
     val localAudioPath: String = "",
+    val fileName: String = "",
+    val fileSizeBytes: Long = 0L,
+    val fileChunkCount: Long = 0L,
+    val localFilePath: String = "",
     val pollOptions: List<String> = emptyList(),
     val pollVotes: Map<String, String> = emptyMap(),
     val checklistItems: List<String> = emptyList(),

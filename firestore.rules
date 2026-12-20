@@ -100,13 +100,17 @@ service cloud.firestore {
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
         data.memberUids[0] is string &&
-        data.messageType is string && data.messageType in ['TEXT', 'VOICE', 'POLL', 'CHECKLIST', 'LOCATION', 'EVENT'] &&
+        data.messageType is string && data.messageType in ['TEXT', 'VOICE', 'POLL', 'CHECKLIST', 'LOCATION', 'EVENT', 'PDF'] &&
         data.text is string && data.text.size() <= 1500 &&
         isOptionalString(data, 'replyToId', 128) &&
         isOptionalString(data, 'replyToSender', 60) &&
         isOptionalString(data, 'replyToText', 200) &&
         (!('voiceDurationSec' in data) || (data.voiceDurationSec is int && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 600)) &&
         isOptionalString(data, 'localAudioPath', 500) &&
+        isOptionalString(data, 'fileName', 160) &&
+        (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 3500000)) &&
+        (!('fileChunkCount' in data) || (data.fileChunkCount is int && data.fileChunkCount >= 0 && data.fileChunkCount <= 7)) &&
+        isOptionalString(data, 'localFilePath', 500) &&
         (!('pollOptions' in data) || isValidStringList(data.pollOptions, 4)) &&
         (!('pollVotes' in data) || (data.pollVotes is map && data.pollVotes.size() <= 20)) &&
         (!('checklistItems' in data) || isValidStringList(data.checklistItems, 8)) &&
@@ -117,6 +121,17 @@ service cloud.firestore {
         data.deleted is bool &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFileChunk(data) {
+      return data.chatId is string && isValidId(data.chatId) &&
+        data.messageId is string && isValidId(data.messageId) &&
+        data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+        data.memberUids[0] is string &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 6 &&
+        data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 700000 &&
+        isValidTimestamp(data.createdAt);
     }
 
     function isValidStatus(data) {
@@ -249,7 +264,7 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['chatId', 'senderId', 'senderName', 'memberUids', 'messageType', 'text', 'pinned', 'edited', 'deleted', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'messageType', 'text', 'replyToId', 'replyToSender', 'replyToText', 'voiceDurationSec', 'localAudioPath', 'pollOptions', 'pollVotes', 'checklistItems', 'checklistDone', 'reactions', 'pinned', 'edited', 'deleted', 'createdAt', 'updatedAt']);
+                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'messageType', 'text', 'replyToId', 'replyToSender', 'replyToText', 'voiceDurationSec', 'localAudioPath', 'fileName', 'fileSizeBytes', 'fileChunkCount', 'localFilePath', 'pollOptions', 'pollVotes', 'checklistItems', 'checklistDone', 'reactions', 'pinned', 'edited', 'deleted', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
@@ -266,6 +281,25 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'pollVotes', 'checklistDone', 'pinned', 'updatedAt'])
                          );
         allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && existing().senderId == request.auth.uid;
+
+        // ---- /chats/{chatId}/messages/{messageId}/fileChunks/{chunkId} (Immutable chunked PDF payload) ----
+        match /fileChunks/{chunkId} {
+          allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && isValidId(chunkId) && request.auth.uid in existing().memberUids;
+          allow list: if isSignedIn() && resource.data.chatId == chatId && resource.data.messageId == messageId && request.auth.uid in resource.data.memberUids;
+          allow create: if isSignedIn() &&
+                           isValidId(chatId) &&
+                           isValidId(messageId) &&
+                           isValidId(chunkId) &&
+                           isValidFileChunk(incoming()) &&
+                           incoming().chatId == chatId &&
+                           incoming().messageId == messageId &&
+                           incoming().senderId == request.auth.uid &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().keys().hasAll(['chatId', 'messageId', 'senderId', 'memberUids', 'chunkIndex', 'dataBase64', 'createdAt']) &&
+                           incoming().keys().hasOnly(['chatId', 'messageId', 'senderId', 'memberUids', 'chunkIndex', 'dataBase64', 'createdAt']);
+          allow update: if false;
+          allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && isValidId(chunkId) && existing().senderId == request.auth.uid;
+        }
       }
     }
 

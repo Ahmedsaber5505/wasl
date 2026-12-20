@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Button
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ChatMessage
+import com.example.data.MessageType
 import com.example.ui.theme.Emerald600
 import com.example.ui.theme.Gold600
 import com.example.ui.theme.Mint400
@@ -115,9 +117,11 @@ fun MessageActionsSheet(
                 onDismiss()
             }
             if (isMine && !message.deleted) {
-                SheetActionItem(Icons.Filled.Edit, "تعديل الرسالة") {
-                    onEdit()
-                    onDismiss()
+                if (message.typeEnum != MessageType.PDF) {
+                    SheetActionItem(Icons.Filled.Edit, "تعديل الرسالة") {
+                        onEdit()
+                        onDismiss()
+                    }
                 }
                 SheetActionItem(
                     Icons.Filled.DeleteOutline,
@@ -161,6 +165,7 @@ private fun SheetActionItem(
 @Composable
 fun AttachMenuSheet(
     onDismiss: () -> Unit,
+    onPickPdf: () -> Unit,
     onPickPoll: () -> Unit,
     onPickChecklist: () -> Unit,
     onPickLocation: () -> Unit,
@@ -174,7 +179,7 @@ fun AttachMenuSheet(
                 .padding(bottom = 30.dp),
         ) {
             Text(
-                text = "إرسال محتوى تفاعلي",
+                text = "إرسال ملف أو محتوى تفاعلي",
                 style = MaterialTheme.typography.headlineSmall,
             )
             Spacer(Modifier.height(16.dp))
@@ -182,18 +187,33 @@ fun AttachMenuSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
+                AttachTile(
+                    icon = Icons.Filled.PictureAsPdf,
+                    label = "ملف PDF",
+                    color = Color(0xFFC53030),
+                    testTag = "attach_pdf_button",
+                ) {
+                    onDismiss(); onPickPdf()
+                }
                 AttachTile(Icons.Filled.Poll, "تصويت", Emerald600) {
                     onDismiss(); onPickPoll()
                 }
                 AttachTile(Icons.Filled.Checklist, "قائمة مهام", Gold600) {
                     onDismiss(); onPickChecklist()
                 }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
                 AttachTile(Icons.Filled.LocationOn, "موقع", Color(0xFF2B6CB0)) {
                     onDismiss(); onPickLocation()
                 }
                 AttachTile(Icons.Filled.Event, "موعد", Color(0xFF8B4C70)) {
                     onDismiss(); onPickEvent()
                 }
+                Spacer(modifier = Modifier.width(74.dp))
             }
         }
     }
@@ -204,11 +224,13 @@ private fun AttachTile(
     icon: ImageVector,
     label: String,
     color: Color,
+    testTag: String? = null,
     onClick: () -> Unit,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(8.dp),
