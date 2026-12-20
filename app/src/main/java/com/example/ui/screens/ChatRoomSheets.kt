@@ -117,7 +117,7 @@ fun MessageActionsSheet(
                 onDismiss()
             }
             if (isMine && !message.deleted) {
-                if (message.typeEnum != MessageType.PDF) {
+                if (message.typeEnum != MessageType.PDF && message.typeEnum != MessageType.VOICE) {
                     SheetActionItem(Icons.Filled.Edit, "تعديل الرسالة") {
                         onEdit()
                         onDismiss()

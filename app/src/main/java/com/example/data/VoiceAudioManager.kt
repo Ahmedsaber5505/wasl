@@ -89,11 +89,16 @@ class VoiceAudioManager(context: Context) {
         return try {
             player = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
-                prepare()
+                setOnErrorListener { _, _, _ ->
+                    stopPlayback()
+                    onCompleted()
+                    true
+                }
                 setOnCompletionListener {
                     stopPlayback()
                     onCompleted()
                 }
+                prepare()
                 start()
             }
             playingPath = path
@@ -130,5 +135,37 @@ class VoiceAudioManager(context: Context) {
     fun release() {
         cancelRecording()
         stopPlayback()
+    }
+
+    companion object {
+        const val MAX_VOICE_BYTES = 3_500_000L
+        const val CHUNK_RAW_BYTES = 500_000
+        private const val CACHE_DIR_NAME = "wasl_audio"
+
+        fun getCacheDir(context: Context): File {
+            val dir = File(context.cacheDir, CACHE_DIR_NAME)
+            if (!dir.exists()) dir.mkdirs()
+            return dir
+        }
+
+        fun saveToCache(context: Context, messageId: String, bytes: ByteArray): File {
+            val safeId = messageId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            val file = File(getCacheDir(context), "$safeId.m4a")
+            file.writeBytes(bytes)
+            return file
+        }
+
+        fun getCachedFile(context: Context, message: ChatMessage): File? {
+            if (message.localAudioPath.isNotBlank()) {
+                val local = File(message.localAudioPath)
+                if (local.exists() && local.length() > 0L) return local
+            }
+            val safeId = message.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            if (safeId.isNotBlank()) {
+                val cached = File(getCacheDir(context), "$safeId.m4a")
+                if (cached.exists() && cached.length() > 0L) return cached
+            }
+            return null
+        }
     }
 }

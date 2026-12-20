@@ -97,10 +97,12 @@ import com.example.data.ChatThread
 import com.example.data.ChatType
 import com.example.data.MessageType
 import com.example.data.PdfFileManager
+import com.example.data.RecordedVoiceClip
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.VoiceAudioManager
 import com.example.data.WallpaperStyle
+import java.io.File
 import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.WaslAvatar
 import com.example.ui.components.formatClockTime
@@ -147,6 +149,10 @@ fun ChatRoomScreen(
     downloadingPdfIds: Set<String> = emptySet(),
     onSendPdf: (Uri, ChatMessage?) -> Unit = { _, _ -> },
     onOpenPdf: (ChatMessage, Boolean) -> Unit = { _, _ -> },
+    isUploadingVoice: Boolean = false,
+    downloadingVoiceIds: Set<String> = emptySet(),
+    onSendVoice: (RecordedVoiceClip, ChatMessage?) -> Unit = { _, _ -> },
+    onResolveVoice: (ChatMessage, (File) -> Unit) -> Unit = { _, _ -> },
 ) {
     BackHandler(onBack = onBack)
 
@@ -272,12 +278,12 @@ fun ChatRoomScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (chat.typeEnum != ChatType.SELF) {
-                        IconButton(onClick = { onStartCall(CallType.AUDIO) }) {
+                    if (chat.typeEnum == ChatType.DIRECT) {
+                        IconButton(
+                            onClick = { onStartCall(CallType.AUDIO) },
+                            modifier = Modifier.testTag("chat_audio_call_button"),
+                        ) {
                             Icon(Icons.Filled.Call, contentDescription = "مكالمة صوتية")
-                        }
-                        IconButton(onClick = { onStartCall(CallType.VIDEO) }) {
-                            Icon(Icons.Filled.Videocam, contentDescription = "مكالمة فيديو")
                         }
                     }
                     Box {
@@ -378,17 +384,21 @@ fun ChatRoomScreen(
                                 isDark = isDark,
                                 currentUserId = currentUserId,
                                 isPlayingVoice = playingMessageId == msg.id,
+                                isDownloadingVoice = msg.id in downloadingVoiceIds,
                                 isDownloadingPdf = msg.id in downloadingPdfIds,
                                 onToggleVoice = {
-                                    if (msg.localAudioPath.isBlank()) {
-                                        onShowMessage("التسجيل الصوتي محفوظ على جهاز المُرسل فقط.")
+                                    if (playingMessageId == msg.id) {
+                                        audioManager.stopPlayback()
+                                        playingMessageId = null
                                     } else {
-                                        val started = audioManager.togglePlayback(msg.localAudioPath) {
-                                            playingMessageId = null
-                                        }
-                                        playingMessageId = if (started) msg.id else null
-                                        if (!started && playingMessageId == null) {
-                                            // Stopped or unavailable
+                                        onResolveVoice(msg) { file ->
+                                            val started = audioManager.togglePlayback(file.absolutePath) {
+                                                playingMessageId = null
+                                            }
+                                            playingMessageId = if (started) msg.id else null
+                                            if (!started) {
+                                                onShowMessage("تعذّر تشغيل الرسالة الصوتية على هذا الجهاز.")
+                                            }
                                         }
                                     }
                                 },
@@ -403,8 +413,8 @@ fun ChatRoomScreen(
             }
         }
 
-        // PDF Upload Progress Bar
-        AnimatedVisibility(visible = isUploadingPdf) {
+        // Upload Progress Bar (PDF or Voice)
+        AnimatedVisibility(visible = isUploadingPdf || isUploadingVoice) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.fillMaxWidth(),
@@ -420,7 +430,7 @@ fun ChatRoomScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "جارٍ رفع وإرسال ملف PDF…",
+                        text = if (isUploadingPdf) "جارٍ رفع وإرسال ملف PDF…" else "جارٍ رفع وإرسال الرسالة الصوتية…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.SemiBold,
@@ -523,15 +533,7 @@ fun ChatRoomScreen(
                             val clip = audioManager.stopRecording()
                             isRecording = false
                             if (clip != null) {
-                                onSendMessage(
-                                    MessageType.VOICE,
-                                    "رسالة صوتية",
-                                    replyingTo,
-                                    clip.durationSec.toLong(),
-                                    clip.filePath,
-                                    emptyList(),
-                                    emptyList(),
-                                )
+                                onSendVoice(clip, replyingTo)
                                 replyingTo = null
                             }
                         },
@@ -714,6 +716,7 @@ private fun MessageBubble(
     isDark: Boolean,
     currentUserId: String,
     isPlayingVoice: Boolean,
+    isDownloadingVoice: Boolean,
     isDownloadingPdf: Boolean,
     onToggleVoice: () -> Unit,
     onOpenPdf: (Boolean) -> Unit,
@@ -814,17 +817,28 @@ private fun MessageBubble(
                             ) {
                                 Surface(
                                     onClick = onToggleVoice,
+                                    enabled = !isDownloadingVoice,
                                     shape = CircleShape,
                                     color = if (isMine) Color.White.copy(alpha = 0.22f)
                                     else MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(48.dp),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("voice_play_button"),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (isPlayingVoice) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = "تشغيل الصوت",
-                                            tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                                        )
+                                        if (isDownloadingVoice) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp,
+                                                color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (isPlayingVoice) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                contentDescription = "تشغيل الصوت",
+                                                tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
                                     }
                                 }
                                 Column {
@@ -847,7 +861,7 @@ private fun MessageBubble(
                                     }
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = formatDuration(message.voiceDurationSec),
+                                        text = if (isDownloadingVoice) "جارٍ تنزيل الصوت…" else formatDuration(message.voiceDurationSec),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = metaColor,
                                     )

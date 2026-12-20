@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.math.abs
 
 class WaslRepository(private val db: FirebaseFirestore) {
@@ -656,7 +657,126 @@ class WaslRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun downloadPdfBytes(chatId: String, messageId: String): Result<ByteArray> {
+    suspend fun sendVoiceMessage(
+        context: Context,
+        chat: ChatThread,
+        senderName: String,
+        clip: RecordedVoiceClip,
+        replyTo: ChatMessage? = null,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val sourceFile = File(clip.filePath)
+        val audioBytes = withContext(Dispatchers.IO) {
+            if (!sourceFile.exists() || sourceFile.length() <= 0L) null else sourceFile.readBytes()
+        } ?: return Result.failure(IllegalStateException("تعذّر قراءة التسجيل الصوتي"))
+
+        if (audioBytes.size.toLong() > VoiceAudioManager.MAX_VOICE_BYTES) {
+            return Result.failure(IllegalArgumentException("التسجيل الصوتي أطول من الحد المسموح (3.5 ميجابايت)"))
+        }
+
+        val msgRef = db.collection("chats").document(chat.id).collection("messages").document()
+        val chatRef = db.collection("chats").document(chat.id)
+        val safeMembers = if (uid in chat.memberUids) chat.memberUids else (chat.memberUids + uid).distinct().take(20)
+        val safeDuration = clip.durationSec.toLong().coerceIn(1L, 600L)
+        val preview = "رسالة صوتية (${safeDuration} ث)".take(300)
+
+        val chunks = withContext(Dispatchers.Default) {
+            val step = VoiceAudioManager.CHUNK_RAW_BYTES
+            val encoded = mutableListOf<String>()
+            var offset = 0
+            while (offset < audioBytes.size) {
+                val end = (offset + step).coerceAtMost(audioBytes.size)
+                val slice = audioBytes.copyOfRange(offset, end)
+                encoded.add(Base64.encodeToString(slice, Base64.NO_WRAP))
+                offset = end
+            }
+            encoded
+        }
+        if (chunks.size > 7) {
+            return Result.failure(IllegalArgumentException("التسجيل الصوتي أطول من الحد المسموح (3.5 ميجابايت)"))
+        }
+
+        val uploadedChunkRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        var currentOp = OperationType.CREATE
+        var currentPath = msgRef.path
+        return try {
+            chunks.forEachIndexed { idx, base64 ->
+                val chunkRef = msgRef.collection("fileChunks").document(idx.toString())
+                currentPath = chunkRef.path
+                currentOp = OperationType.CREATE
+                val chunkPayload = mapOf(
+                    "chatId" to chat.id,
+                    "messageId" to msgRef.id,
+                    "senderId" to uid,
+                    "memberUids" to safeMembers,
+                    "chunkIndex" to idx.toLong(),
+                    "dataBase64" to base64,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+                chunkRef.set(chunkPayload).await()
+                uploadedChunkRefs.add(chunkRef)
+            }
+
+            val cachedFile = withContext(Dispatchers.IO) {
+                val saved = VoiceAudioManager.saveToCache(context, msgRef.id, audioBytes)
+                try { sourceFile.delete() } catch (_: Exception) { }
+                saved
+            }
+
+            val payload = mutableMapOf<String, Any>(
+                "chatId" to chat.id,
+                "senderId" to uid,
+                "senderName" to senderName.take(60).ifEmpty { "مستخدم وصل" },
+                "memberUids" to safeMembers,
+                "messageType" to MessageType.VOICE.name,
+                "text" to "رسالة صوتية",
+                "voiceDurationSec" to safeDuration,
+                "localAudioPath" to cachedFile.absolutePath.take(500),
+                "fileName" to "voice_${safeDuration}s.m4a",
+                "fileSizeBytes" to audioBytes.size.toLong(),
+                "fileChunkCount" to chunks.size.toLong(),
+                "pinned" to false,
+                "edited" to false,
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (replyTo != null) {
+                payload["replyToId"] = replyTo.id.take(128)
+                payload["replyToSender"] = replyTo.senderName.take(60)
+                payload["replyToText"] = replyTo.text.take(200)
+            }
+
+            currentPath = msgRef.path
+            currentOp = OperationType.CREATE
+            msgRef.set(payload).await()
+
+            currentPath = chatRef.path
+            currentOp = OperationType.UPDATE
+            chatRef.update(
+                mapOf(
+                    "lastMessageText" to preview,
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            uploadedChunkRefs.forEach { ref ->
+                try { ref.delete().await() } catch (_: Exception) { }
+            }
+            handleFirestoreError(e, currentOp, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadFileBytes(
+        chatId: String,
+        messageId: String,
+        emptyMessage: String = "الملف غير متاح حالياً",
+    ): Result<ByteArray> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val path = "chats/$chatId/messages/$messageId/fileChunks"
         return try {
@@ -668,7 +788,7 @@ class WaslRepository(private val db: FirebaseFirestore) {
                 .await()
 
             if (snap.isEmpty) {
-                return Result.failure(IllegalStateException("ملف PDF غير متاح حالياً"))
+                return Result.failure(IllegalStateException(emptyMessage))
             }
 
             val bytes = withContext(Dispatchers.Default) {
@@ -683,7 +803,7 @@ class WaslRepository(private val db: FirebaseFirestore) {
                 out.toByteArray()
             }
             if (bytes.isEmpty()) {
-                Result.failure(IllegalStateException("تعذّر فك ترميز ملف PDF"))
+                Result.failure(IllegalStateException("تعذّر فك ترميز الملف"))
             } else {
                 Result.success(bytes)
             }
@@ -694,6 +814,12 @@ class WaslRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    suspend fun downloadPdfBytes(chatId: String, messageId: String): Result<ByteArray> =
+        downloadFileBytes(chatId, messageId, emptyMessage = "ملف PDF غير متاح حالياً")
+
+    suspend fun downloadVoiceBytes(chatId: String, messageId: String): Result<ByteArray> =
+        downloadFileBytes(chatId, messageId, emptyMessage = "الرسالة الصوتية غير متاحة على السحابة.")
 
     suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
@@ -976,6 +1102,162 @@ class WaslRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Live WebRTC Call Signaling (/liveCalls) ----
+
+    fun observeIncomingCalls(userId: String): Flow<List<LiveCallSignal>> = flow {
+        val uid = requireUserId()
+        check(uid == userId)
+        emitAll(
+            db.collection("liveCalls")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    val nowSec = Timestamp.now().seconds
+                    snap.toObjects(LiveCallSignal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { call ->
+                            call.calleeId == uid &&
+                                call.statusEnum == LiveCallStatus.RINGING &&
+                                (nowSec - (call.createdAt?.seconds ?: nowSec)) <= 90L
+                        }
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(OperationType.LIST, "liveCalls", uid)
+        )
+    }
+
+    fun observeLiveCall(callId: String): Flow<LiveCallSignal?> = flow {
+        val uid = requireUserId()
+        val path = "liveCalls/$callId"
+        emitAll(
+            db.collection("liveCalls").document(callId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObject(LiveCallSignal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    fun observeIceCandidates(callId: String): Flow<List<IceCandidateSignal>> = flow {
+        val uid = requireUserId()
+        val path = "liveCalls/$callId/candidates"
+        emitAll(
+            db.collection("liveCalls").document(callId)
+                .collection("candidates")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(IceCandidateSignal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun createLiveCall(
+        callerName: String,
+        callerPhotoUrl: String,
+        calleeId: String,
+        calleeName: String,
+        calleePhotoUrl: String,
+        callType: CallType,
+    ): Result<LiveCallSignal> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        if (calleeId.isBlank() || calleeId == uid) {
+            return Result.failure(IllegalArgumentException("معرّف الطرف الآخر غير صالح للمكالمة"))
+        }
+        val ref = db.collection("liveCalls").document()
+        val members = listOf(uid, calleeId).sorted()
+        return try {
+            val payload = mapOf(
+                "callId" to ref.id,
+                "callerId" to uid,
+                "callerName" to callerName.take(60).ifEmpty { "مستخدم وصل" },
+                "callerPhotoUrl" to callerPhotoUrl.take(500),
+                "calleeId" to calleeId.take(128),
+                "calleeName" to calleeName.take(60).ifEmpty { "مستخدم وصل" },
+                "calleePhotoUrl" to calleePhotoUrl.take(500),
+                "memberUids" to members,
+                "callType" to callType.name,
+                "status" to LiveCallStatus.RINGING.name,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            ref.set(payload).await()
+            Result.success(
+                LiveCallSignal(
+                    id = ref.id,
+                    callId = ref.id,
+                    callerId = uid,
+                    callerName = callerName.take(60).ifEmpty { "مستخدم وصل" },
+                    callerPhotoUrl = callerPhotoUrl.take(500),
+                    calleeId = calleeId.take(128),
+                    calleeName = calleeName.take(60).ifEmpty { "مستخدم وصل" },
+                    calleePhotoUrl = calleePhotoUrl.take(500),
+                    memberUids = members,
+                    callType = callType.name,
+                    status = LiveCallStatus.RINGING.name,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLiveCall(
+        callId: String,
+        status: LiveCallStatus? = null,
+        offerSdp: String? = null,
+        answerSdp: String? = null,
+    ): Result<Unit> {
+        requireUserId()
+        val ref = db.collection("liveCalls").document(callId)
+        return try {
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            if (status != null) updates["status"] = status.name
+            if (offerSdp != null) updates["offerSdp"] = offerSdp.take(30000)
+            if (answerSdp != null) updates["answerSdp"] = answerSdp.take(30000)
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendIceCandidate(
+        callId: String,
+        memberUids: List<String>,
+        sdpMid: String,
+        sdpMLineIndex: Int,
+        sdp: String,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val ref = db.collection("liveCalls").document(callId).collection("candidates").document()
+        return try {
+            val payload = mapOf(
+                "callId" to callId,
+                "senderId" to uid,
+                "memberUids" to memberUids.distinct().take(2),
+                "sdpMid" to sdpMid.take(64),
+                "sdpMLineIndex" to sdpMLineIndex.toLong().coerceIn(0L, 16L),
+                "sdp" to sdp.take(2000),
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
             Result.failure(e)
         }
     }

@@ -511,3 +511,159 @@ test("PDF messages and immutable fileChunks enforce member isolation and bounds"
   );
 });
 
+test("Voice note messages upload chunks and allow receiver download", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate(3000);
+
+  const msgRef = aliceDb.collection("chats").doc("chat_voice").collection("messages").doc("voice_1");
+  await assertSucceeds(
+    msgRef.collection("fileChunks").doc("0").set({
+      chatId: "chat_voice",
+      messageId: "voice_1",
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      chunkIndex: 0,
+      dataBase64: "AAAAIGZ0eXBNNEE=",
+      createdAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    msgRef.set({
+      chatId: "chat_voice",
+      senderId: ALICE_UID,
+      senderName: "سارة",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "VOICE",
+      text: "رسالة صوتية",
+      voiceDurationSec: 5,
+      localAudioPath: "/cache/voice_1.m4a",
+      fileName: "voice_5s.m4a",
+      fileSizeBytes: 24000,
+      fileChunkCount: 1,
+      pinned: false,
+      edited: false,
+      deleted: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb
+      .collection("chats")
+      .doc("chat_voice")
+      .collection("messages")
+      .doc("voice_1")
+      .collection("fileChunks")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  await assertFails(
+    charlieDb
+      .collection("chats")
+      .doc("chat_voice")
+      .collection("messages")
+      .doc("voice_1")
+      .collection("fileChunks")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+});
+
+test("LiveCalls enforce strict caller/callee isolation and signaling updates", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate(2000);
+
+  const callRef = aliceDb.collection("liveCalls").doc("call_ab_1");
+  await assertSucceeds(
+    callRef.set({
+      callId: "call_ab_1",
+      callerId: ALICE_UID,
+      callerName: "سارة",
+      callerPhotoUrl: "",
+      calleeId: BOB_UID,
+      calleeName: "خالد",
+      calleePhotoUrl: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      callType: "AUDIO",
+      status: "RINGING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Callee sees incoming call via single-field array-contains query
+  await assertSucceeds(
+    bobDb.collection("liveCalls").where("memberUids", "array-contains", BOB_UID).get()
+  );
+
+  // Third party cannot read or query the call
+  await assertFails(charlieDb.collection("liveCalls").doc("call_ab_1").get());
+  await assertFails(
+    charlieDb.collection("liveCalls").where("memberUids", "array-contains", BOB_UID).get()
+  );
+
+  // Caller writes offer SDP
+  await assertSucceeds(
+    callRef.update({
+      offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Callee accepts and writes answer SDP
+  await assertSucceeds(
+    bobDb.collection("liveCalls").doc("call_ab_1").update({
+      status: "ACCEPTED",
+      answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Third party cannot tamper with call
+  await assertFails(
+    charlieDb.collection("liveCalls").doc("call_ab_1").update({
+      status: "ENDED",
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // ICE candidates strictly member-scoped and immutable
+  const candRef = callRef.collection("candidates").doc("cand_1");
+  await assertSucceeds(
+    candRef.set({
+      callId: "call_ab_1",
+      senderId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      sdp: "candidate:1 1 UDP 2122252543 192.168.1.10 54321 typ host",
+      createdAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb
+      .collection("liveCalls")
+      .doc("call_ab_1")
+      .collection("candidates")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  await assertFails(candRef.update({ sdp: "tampered" }));
+  await assertFails(
+    charlieDb
+      .collection("liveCalls")
+      .doc("call_ab_1")
+      .collection("candidates")
+      .doc("cand_1")
+      .get()
+  );
+});

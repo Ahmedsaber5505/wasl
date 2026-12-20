@@ -15,17 +15,21 @@ import com.example.data.ChatMessage
 import com.example.data.ChatPref
 import com.example.data.ChatThread
 import com.example.data.DirectoryEntry
+import com.example.data.LiveCallSignal
 import com.example.data.MessageType
 import com.example.data.PdfFileManager
+import com.example.data.RecordedVoiceClip
 import com.example.data.StatusPost
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.VoiceAudioManager
 import com.example.data.WallpaperStyle
 import com.example.data.WaslPreferences
 import com.example.data.WaslRepository
 import com.example.data.friendlyErrorMessage
 import com.google.firebase.auth.FirebaseUser
+import java.io.File
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +53,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaslViewModel(
+    private val appContext: Context,
     private val repository: WaslRepository,
     private val preferences: WaslPreferences,
     val currentUserId: String,
@@ -57,6 +62,14 @@ class WaslViewModel(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val liveCallController = LiveCallController(
+        context = appContext,
+        repository = repository,
+        currentUserId = currentUserId,
+        scope = viewModelScope,
+        events = _events,
+    )
 
     private val _selectedChatId = MutableStateFlow<String?>(null)
     val selectedChatId: StateFlow<String?> = _selectedChatId.asStateFlow()
@@ -70,14 +83,20 @@ class WaslViewModel(
     private val _showArchived = MutableStateFlow(false)
     val showArchived: StateFlow<Boolean> = _showArchived.asStateFlow()
 
-    private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
-    val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
+    val activeCall: StateFlow<ActiveCallSession?> = liveCallController.activeCall
+    val incomingCall: StateFlow<LiveCallSignal?> = liveCallController.incomingCall
 
     private val _isUploadingPdf = MutableStateFlow(false)
     val isUploadingPdf: StateFlow<Boolean> = _isUploadingPdf.asStateFlow()
 
     private val _downloadingPdfIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadingPdfIds: StateFlow<Set<String>> = _downloadingPdfIds.asStateFlow()
+
+    private val _isUploadingVoice = MutableStateFlow(false)
+    val isUploadingVoice: StateFlow<Boolean> = _isUploadingVoice.asStateFlow()
+
+    private val _downloadingVoiceIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingVoiceIds: StateFlow<Set<String>> = _downloadingVoiceIds.asStateFlow()
 
     val themeMode: StateFlow<ThemeMode> = preferences.themeMode.stateIn(
         scope = viewModelScope,
@@ -379,6 +398,71 @@ class WaslViewModel(
         }
     }
 
+    fun sendVoiceMessage(
+        context: Context,
+        chat: ChatThread,
+        clip: RecordedVoiceClip,
+        replyTo: ChatMessage? = null,
+    ) {
+        if (_isUploadingVoice.value) {
+            _events.tryEmit("جارٍ رفع رسالة صوتية أخرى حالياً، يرجى الانتظار.")
+            return
+        }
+        viewModelScope.launch {
+            _isUploadingVoice.value = true
+            try {
+                repository.sendVoiceMessage(
+                    context = context.applicationContext,
+                    chat = chat,
+                    senderName = currentDisplayName,
+                    clip = clip,
+                    replyTo = replyTo,
+                ).onFailure { error ->
+                    _events.tryEmit(friendlyErrorMessage(error))
+                }
+            } finally {
+                _isUploadingVoice.value = false
+            }
+        }
+    }
+
+    fun resolveVoiceFile(
+        context: Context,
+        chatId: String,
+        message: ChatMessage,
+        onReady: (File) -> Unit,
+    ) {
+        if (message.id in _downloadingVoiceIds.value) return
+        viewModelScope.launch {
+            val appCtx = context.applicationContext
+            val cached = withContext(Dispatchers.IO) {
+                VoiceAudioManager.getCachedFile(appCtx, message)
+            }
+            if (cached != null) {
+                onReady(cached)
+                return@launch
+            }
+            if (message.fileChunkCount <= 0L) {
+                _events.tryEmit("هذه الرسالة الصوتية أُرسلت بالنسخة القديمة ولا تتوفر على السحابة.")
+                return@launch
+            }
+            _downloadingVoiceIds.value = _downloadingVoiceIds.value + message.id
+            try {
+                val bytes = repository.downloadVoiceBytes(chatId, message.id)
+                    .getOrElse { error ->
+                        _events.tryEmit(friendlyErrorMessage(error))
+                        return@launch
+                    }
+                val file = withContext(Dispatchers.IO) {
+                    VoiceAudioManager.saveToCache(appCtx, message.id, bytes)
+                }
+                onReady(file)
+            } finally {
+                _downloadingVoiceIds.value = _downloadingVoiceIds.value - message.id
+            }
+        }
+    }
+
     fun toggleReaction(chatId: String, message: ChatMessage, emoji: String) {
         viewModelScope.launch {
             repository.toggleReaction(chatId, message, emoji)
@@ -451,7 +535,9 @@ class WaslViewModel(
     }
 
     fun startCall(peerId: String, peerName: String, peerPhotoUrl: String, callType: CallType) {
-        _activeCall.value = ActiveCallSession(
+        liveCallController.startOutgoingCall(
+            callerName = currentDisplayName,
+            callerPhotoUrl = currentPhotoUrl,
             peerId = peerId,
             peerName = peerName,
             peerPhotoUrl = peerPhotoUrl,
@@ -459,20 +545,29 @@ class WaslViewModel(
         )
     }
 
+    fun acceptIncomingCall() {
+        liveCallController.acceptIncomingCall()
+    }
+
+    fun declineIncomingCall() {
+        liveCallController.declineIncomingCall()
+    }
+
+    fun toggleCallMute() {
+        liveCallController.toggleMute()
+    }
+
+    fun toggleCallSpeaker() {
+        liveCallController.toggleSpeakerphone()
+    }
+
     fun endCall() {
-        val session = _activeCall.value ?: return
-        val durationSec = ((System.currentTimeMillis() - session.startTimeMillis) / 1000L).coerceAtLeast(1L)
-        _activeCall.value = null
-        viewModelScope.launch {
-            repository.logCall(
-                peerId = session.peerId,
-                peerName = session.peerName,
-                peerPhotoUrl = session.peerPhotoUrl,
-                callType = session.callType,
-                direction = CallDirection.OUTGOING,
-                durationSec = durationSec,
-            ).onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
-        }
+        liveCallController.endCall()
+    }
+
+    override fun onCleared() {
+        liveCallController.dispose()
+        super.onCleared()
     }
 
     fun deleteCall(callId: String) {

@@ -20,6 +20,8 @@ enum class CallType { AUDIO, VIDEO }
 
 enum class CallDirection { OUTGOING, INCOMING, MISSED }
 
+enum class LiveCallStatus { RINGING, ACCEPTED, DECLINED, ENDED, BUSY, MISSED }
+
 enum class ChatFilter { ALL, UNREAD, PINNED, GROUPS, DISAPPEARING }
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -164,10 +166,54 @@ data class ChatListItem(
     val pref: ChatPref = ChatPref(),
 )
 
+@Keep
+@IgnoreExtraProperties
+data class LiveCallSignal(
+    @DocumentId val id: String = "",
+    val callId: String = "",
+    val callerId: String = "",
+    val callerName: String = "",
+    val callerPhotoUrl: String = "",
+    val calleeId: String = "",
+    val calleeName: String = "",
+    val calleePhotoUrl: String = "",
+    val memberUids: List<String> = emptyList(),
+    val callType: String = CallType.AUDIO.name,
+    val status: String = LiveCallStatus.RINGING.name,
+    val offerSdp: String = "",
+    val answerSdp: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val callTypeEnum: CallType get() = safeEnumValueOf(callType, CallType.AUDIO)
+    val statusEnum: LiveCallStatus get() = safeEnumValueOf(status, LiveCallStatus.ENDED)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class IceCandidateSignal(
+    @DocumentId val id: String = "",
+    val callId: String = "",
+    val senderId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val sdpMid: String = "",
+    val sdpMLineIndex: Long = 0L,
+    val sdp: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
 data class ActiveCallSession(
+    val callId: String,
     val peerId: String,
     val peerName: String,
     val peerPhotoUrl: String,
     val callType: CallType,
+    val isIncoming: Boolean = false,
+    val status: LiveCallStatus = LiveCallStatus.RINGING,
+    val isConnected: Boolean = false,
+    val statusLabel: String = "جارٍ الاتصال…",
     val startTimeMillis: Long = System.currentTimeMillis(),
+    val connectedAtMillis: Long? = null,
+    val muted: Boolean = false,
+    val speakerOn: Boolean = false,
 )

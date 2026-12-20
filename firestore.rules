@@ -156,6 +156,35 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidLiveCall(data) {
+      return data.callId is string && isValidId(data.callId) &&
+        data.callerId is string && data.callerId.size() >= 1 && data.callerId.size() <= 128 &&
+        data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
+        isOptionalString(data, 'callerPhotoUrl', 500) &&
+        data.calleeId is string && data.calleeId.size() >= 1 && data.calleeId.size() <= 128 &&
+        data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 60 &&
+        isOptionalString(data, 'calleePhotoUrl', 500) &&
+        data.callerId != data.calleeId &&
+        data.memberUids is list && data.memberUids.size() == 2 &&
+        data.callerId in data.memberUids && data.calleeId in data.memberUids &&
+        data.callType is string && data.callType in ['AUDIO', 'VIDEO'] &&
+        data.status is string && data.status in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'BUSY', 'MISSED'] &&
+        isOptionalString(data, 'offerSdp', 30000) &&
+        isOptionalString(data, 'answerSdp', 30000) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidIceCandidate(data) {
+      return data.callId is string && isValidId(data.callId) &&
+        data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+        data.memberUids is list && data.memberUids.size() == 2 &&
+        data.sdpMid is string && data.sdpMid.size() <= 64 &&
+        data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 16 &&
+        data.sdp is string && data.sdp.size() >= 1 && data.sdp.size() <= 2000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
     // ---- /users/{userId} (Private PII-isolated profile) ----
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -325,6 +354,48 @@ service cloud.firestore {
                          (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'paletteIndex', 'visible', 'likedBy', 'updatedAt']))
                        );
       allow delete: if isSignedIn() && isValidId(statusId) && existing().authorId == request.auth.uid;
+    }
+
+    // ---- /liveCalls/{callId} (Real-time WebRTC signaling scoped to caller & callee) ----
+    match /liveCalls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && (resource == null || request.auth.uid in resource.data.memberUids);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidLiveCall(incoming()) &&
+                       incoming().callId == callId &&
+                       incoming().callerId == request.auth.uid &&
+                       incoming().status == 'RINGING' &&
+                       incoming().keys().hasAll(['callId', 'callerId', 'callerName', 'calleeId', 'calleeName', 'memberUids', 'callType', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['callId', 'callerId', 'callerName', 'callerPhotoUrl', 'calleeId', 'calleeName', 'calleePhotoUrl', 'memberUids', 'callType', 'status', 'offerSdp', 'answerSdp', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidLiveCall(incoming()) &&
+                       request.auth.uid in existing().memberUids &&
+                       incoming().callId == existing().callId &&
+                       incoming().callerId == existing().callerId &&
+                       incoming().calleeId == existing().calleeId &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().callType == existing().callType &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'offerSdp', 'answerSdp', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().memberUids;
+
+      match /candidates/{candidateId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(candidateId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(candidateId) &&
+                         isValidIceCandidate(incoming()) &&
+                         incoming().callId == callId &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['callId', 'senderId', 'memberUids', 'sdpMid', 'sdpMLineIndex', 'sdp', 'createdAt']) &&
+                         incoming().keys().hasOnly(['callId', 'senderId', 'memberUids', 'sdpMid', 'sdpMLineIndex', 'sdp', 'createdAt']);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(candidateId) && request.auth.uid in existing().memberUids;
+      }
     }
   }
 }

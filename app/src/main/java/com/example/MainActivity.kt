@@ -1,9 +1,14 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -57,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.CallType
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.WaslPreferences
@@ -66,6 +72,7 @@ import com.example.ui.WaslViewModel
 import com.example.ui.screens.ActiveCallOverlay
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallsScreen
+import com.example.ui.screens.IncomingCallOverlay
 import com.example.ui.screens.ChatRoomScreen
 import com.example.ui.screens.ChatsListScreen
 import com.example.ui.screens.SettingsScreen
@@ -153,6 +160,7 @@ private fun WaslAuthenticatedShell(
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(databaseId)
                 WaslViewModel(
+                    appContext = app.applicationContext,
                     repository = WaslRepository(db),
                     preferences = WaslPreferences(app),
                     currentUserId = firebaseUser.uid,
@@ -175,11 +183,42 @@ private fun WaslAuthenticatedShell(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val wallpaperStyle by viewModel.wallpaperStyle.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+    val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
     val isUploadingPdf by viewModel.isUploadingPdf.collectAsStateWithLifecycle()
     val downloadingPdfIds by viewModel.downloadingPdfIds.collectAsStateWithLifecycle()
+    val isUploadingVoice by viewModel.isUploadingVoice.collectAsStateWithLifecycle()
+    val downloadingVoiceIds by viewModel.downloadingVoiceIds.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var currentTab by remember { mutableStateOf(WaslTab.CHATS) }
+    var pendingCallAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingCallAction
+        pendingCallAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("يرجى السماح بصلاحية الميكروفون لإجراء واستقبال المكالمات الصوتية.")
+            }
+        }
+    }
+
+    val runWithCallPermission: (() -> Unit) -> Unit = { action ->
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            action()
+        } else {
+            pendingCallAction = action
+            callPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
@@ -226,7 +265,16 @@ private fun WaslAuthenticatedShell(
                         onUpdateDisappearTimer = { hours -> viewModel.updateDisappearTimer(selectedChat.id, hours) },
                         onDeleteChat = { viewModel.deleteChat(selectedChat.id) },
                         onStartCall = { type ->
-                            viewModel.startCall(selectedChat.id, selectedChat.title, selectedChat.peerPhotoUrl, type)
+                            val peerUid = selectedChat.memberUids.firstOrNull { it != firebaseUser.uid }.orEmpty()
+                            if (peerUid.isNotBlank()) {
+                                runWithCallPermission {
+                                    viewModel.startCall(peerUid, selectedChat.title, selectedChat.peerPhotoUrl, type)
+                                }
+                            } else {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("لا يمكن بدء مكالمة داخل هذه المحادثة.")
+                                }
+                            }
                         },
                         onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                         isUploadingPdf = isUploadingPdf,
@@ -236,6 +284,14 @@ private fun WaslAuthenticatedShell(
                         },
                         onOpenPdf = { msg, share ->
                             viewModel.openOrSharePdf(context, selectedChat.id, msg, share)
+                        },
+                        isUploadingVoice = isUploadingVoice,
+                        downloadingVoiceIds = downloadingVoiceIds,
+                        onSendVoice = { clip, replyTo ->
+                            viewModel.sendVoiceMessage(context, selectedChat, clip, replyTo)
+                        },
+                        onResolveVoice = { msg, onReady ->
+                            viewModel.resolveVoiceFile(context, selectedChat.id, msg, onReady)
                         },
                     )
                 }
@@ -353,7 +409,11 @@ private fun WaslAuthenticatedShell(
                                     CallsScreen(
                                         callsState = callsState,
                                         directoryState = directoryState,
-                                        onStartCall = viewModel::startCall,
+                                        onStartCall = { peerId, peerName, peerPhoto, type ->
+                                            runWithCallPermission {
+                                                viewModel.startCall(peerId, peerName, peerPhoto, type)
+                                            }
+                                        },
                                         onDeleteCall = viewModel::deleteCall,
                                     )
                                 }
@@ -381,10 +441,24 @@ private fun WaslAuthenticatedShell(
             }
         }
 
-        activeCall?.let { session ->
+        val incoming = incomingCall
+        val currentCall = activeCall
+        if (currentCall != null) {
             ActiveCallOverlay(
-                session = session,
+                session = currentCall,
+                onToggleMute = viewModel::toggleCallMute,
+                onToggleSpeaker = viewModel::toggleCallSpeaker,
                 onEndCall = viewModel::endCall,
+            )
+        } else if (incoming != null) {
+            IncomingCallOverlay(
+                signal = incoming,
+                onAccept = {
+                    runWithCallPermission {
+                        viewModel.acceptIncomingCall()
+                    }
+                },
+                onDecline = viewModel::declineIncomingCall,
             )
         }
     }
