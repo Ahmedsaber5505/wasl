@@ -71,8 +71,23 @@ jobs:
           echo "Keystore SHA-1: $SHA1"
           echo "### Signing Keystore SHA-1" >> "$GITHUB_STEP_SUMMARY"
           echo "\`$SHA1\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Restore google-services.json from Secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json (raw JSON)"
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d ' \r\n\t' | base64 -d > app/google-services.json
+              echo "Restored app/google-services.json (base64)"
+            fi
+          fi
           if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing from the repository; Firebase features require it."
+            echo "::warning::app/google-services.json is missing; add GOOGLE_SERVICES_JSON secret so Firebase & Google Sign-In work on device."
+          else
+            echo "app/google-services.json is present."
           fi
 
       - name: Build APK
