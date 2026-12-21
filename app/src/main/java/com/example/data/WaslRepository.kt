@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.provider.ContactsContract
 import android.util.Base64
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -14,6 +15,9 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -229,6 +233,8 @@ class WaslRepository(private val db: FirebaseFirestore) {
         showReadReceipts: Boolean,
         defaultDisappearHours: Long,
         photoUrl: String? = null,
+        phoneNumber: String? = null,
+        defaultCountryCode: String = "966",
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not authenticated"))
@@ -241,11 +247,31 @@ class WaslRepository(private val db: FirebaseFirestore) {
         val safeDisappear = if (defaultDisappearHours in listOf(0L, 24L, 168L)) defaultDisappearHours else 0L
         val safePhotoUrl = photoUrl?.trim()?.take(60_000)
 
+        var nextPhoneE164: String? = null
+        var nextPhoneHash: String? = null
+        if (phoneNumber != null) {
+            val rawPhone = phoneNumber.trim()
+            if (rawPhone.isEmpty()) {
+                nextPhoneE164 = ""
+                nextPhoneHash = ""
+            } else {
+                val digits = PhoneUtils.normalizePhoneDigits(rawPhone, defaultCountryCode)
+                if (digits.isEmpty()) {
+                    return Result.failure(
+                        IllegalArgumentException("رقم الجوال غير صالح. تأكد من إدخال الرقم مع رمز الدولة الصحيح.")
+                    )
+                }
+                nextPhoneE164 = "+$digits".take(24)
+                nextPhoneHash = PhoneUtils.hashPhoneKey(digits)
+            }
+        }
+
         val userRef = db.collection("users").document(uid)
         val dirRef = db.collection("directory").document(uid)
         return try {
             val currentSnap = userRef.get().await()
             val oldHandleKey = normalizeHandleKey(currentSnap.getString("handle").orEmpty())
+            val oldPhoneHash = currentSnap.getString("phoneHash").orEmpty().trim()
 
             // Verify handle availability if changed
             val handleRef = db.collection("handles").document(safeHandle)
@@ -254,6 +280,17 @@ class WaslRepository(private val db: FirebaseFirestore) {
                 if (targetHandleSnap.exists() && targetHandleSnap.getString("userId") != uid) {
                     return Result.failure(
                         IllegalArgumentException("هذا المعرّف (@$safeHandle) مستخدم بالفعل، اختر معرّفاً آخر.")
+                    )
+                }
+            }
+
+            // Verify phone hash availability if changed to a non-empty number
+            if (!nextPhoneHash.isNullOrEmpty() && nextPhoneHash != oldPhoneHash) {
+                val phoneRef = db.collection("phoneLookup").document(nextPhoneHash)
+                val existingPhoneSnap = phoneRef.get().await()
+                if (existingPhoneSnap.exists() && existingPhoneSnap.getString("userId") != uid) {
+                    return Result.failure(
+                        IllegalArgumentException("رقم الجوال هذا مرتبط بحساب آخر بالفعل.")
                     )
                 }
             }
@@ -276,6 +313,10 @@ class WaslRepository(private val db: FirebaseFirestore) {
             if (safePhotoUrl != null) {
                 userUpdates["photoUrl"] = safePhotoUrl
                 dirUpdates["photoUrl"] = safePhotoUrl
+            }
+            if (nextPhoneE164 != null && nextPhoneHash != null) {
+                userUpdates["phoneNumber"] = nextPhoneE164
+                userUpdates["phoneHash"] = nextPhoneHash
             }
 
             userRef.update(userUpdates).await()
@@ -301,6 +342,33 @@ class WaslRepository(private val db: FirebaseFirestore) {
                     }
                 } catch (_: Exception) {
                     // Non-fatal cleanup
+                }
+            }
+
+            // Claim new phone hash and release previous hash if changed or cleared
+            if (nextPhoneHash != null) {
+                if (nextPhoneHash.isNotEmpty()) {
+                    val phoneRef = db.collection("phoneLookup").document(nextPhoneHash)
+                    val pSnap = phoneRef.get().await()
+                    if (!pSnap.exists()) {
+                        phoneRef.set(
+                            mapOf(
+                                "userId" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                }
+                if (oldPhoneHash.matches(Regex("^[a-f0-9]{64}$")) && oldPhoneHash != nextPhoneHash) {
+                    try {
+                        val oldPhoneRef = db.collection("phoneLookup").document(oldPhoneHash)
+                        val oldPhoneSnap = oldPhoneRef.get().await()
+                        if (oldPhoneSnap.exists() && oldPhoneSnap.getString("userId") == uid) {
+                            oldPhoneRef.delete().await()
+                        }
+                    } catch (_: Exception) {
+                        // Non-fatal cleanup
+                    }
                 }
             }
             Result.success(Unit)
@@ -362,95 +430,201 @@ class WaslRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun lookupAndAddContact(rawQuery: String): Result<DirectoryEntry> {
+    suspend fun lookupAndAddContact(
+        rawQuery: String,
+        defaultCountryCode: String = "966",
+    ): Result<DirectoryEntry> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً."))
         val trimmed = rawQuery.trim()
         if (trimmed.isBlank()) {
-            return Result.failure(IllegalArgumentException("أدخل المعرّف (@handle) أو رمز الدعوة الخاص بالشخص."))
+            return Result.failure(IllegalArgumentException("أدخل رقم الجوال أو المعرّف (@handle) أو رمز الدعوة."))
         }
 
         return try {
             var targetUid: String? = null
+            val looksLikePhone = PhoneUtils.looksLikePhoneQuery(trimmed)
 
-            // 1. Exact handle lookup via /handles/{handleKey}
-            val handleKey = normalizeHandleKey(trimmed)
-            if (handleKey.length in 2..40 && Regex("^[a-zA-Z0-9_\\-]+$").matches(handleKey)) {
-                val handleSnap = try {
-                    db.collection("handles").document(handleKey).get().await()
-                } catch (_: Exception) {
-                    null
-                }
-                if (handleSnap != null && handleSnap.exists()) {
-                    targetUid = handleSnap.getString("userId")
+            // 1. Exact hashed phone lookup via /phoneLookup/{sha256}
+            if (looksLikePhone) {
+                val digits = PhoneUtils.normalizePhoneDigits(trimmed, defaultCountryCode)
+                if (digits.isNotEmpty()) {
+                    val phoneHash = PhoneUtils.hashPhoneKey(digits)
+                    val phoneSnap = try {
+                        db.collection("phoneLookup").document(phoneHash).get().await()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (phoneSnap != null && phoneSnap.exists()) {
+                        targetUid = phoneSnap.getString("userId")
+                    }
                 }
             }
 
-            // 2. Direct exact UID fallback (invite code copied from Settings)
-            if (targetUid.isNullOrBlank() && Regex("^[a-zA-Z0-9_\\-]{6,128}$").matches(trimmed)) {
+            // 2. Exact handle lookup via /handles/{handleKey}
+            if (targetUid.isNullOrBlank()) {
+                val handleKey = normalizeHandleKey(trimmed)
+                if (handleKey.length in 2..40 && Regex("^[a-zA-Z0-9_\\-]+$").matches(handleKey)) {
+                    val handleSnap = try {
+                        db.collection("handles").document(handleKey).get().await()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (handleSnap != null && handleSnap.exists()) {
+                        targetUid = handleSnap.getString("userId")
+                    }
+                }
+            }
+
+            // 3. Direct exact UID fallback (invite code copied from Settings)
+            if (targetUid.isNullOrBlank() && !looksLikePhone && Regex("^[a-zA-Z0-9_\\-]{6,128}$").matches(trimmed)) {
                 targetUid = trimmed
             }
 
             if (targetUid.isNullOrBlank()) {
-                return Result.failure(
-                    IllegalArgumentException("لم يتم العثور على مستخدم بهذا المعرّف. تأكد من كتابته بشكل صحيح أو استخدم رمز الدعوة.")
-                )
+                val message = if (looksLikePhone) {
+                    "لم يتم العثور على مشترك مسجّل بهذا الرقم. تأكد من رمز الدولة أو أن صديقك أضاف رقمه في الإعدادات."
+                } else {
+                    "لم يتم العثور على مستخدم بهذا المعرّف. تأكد من كتابته بشكل صحيح أو استخدم رقم الجوال أو رمز الدعوة."
+                }
+                return Result.failure(IllegalArgumentException(message))
             }
             if (targetUid == uid) {
                 return Result.failure(IllegalArgumentException("لا يمكنك إضافة حسابك الشخصي إلى جهات الاتصال."))
             }
 
-            val dirSnap = db.collection("directory").document(targetUid).get().await()
-            if (!dirSnap.exists()) {
-                return Result.failure(
-                    IllegalArgumentException("لم يتم العثور على هذا المستخدم. تأكد من صحة المعرّف أو رمز الدعوة.")
+            val saved = saveContactFromDirectory(uid, targetUid)
+                ?: return Result.failure(
+                    IllegalArgumentException("لم يتم العثور على هذا المستخدم. تأكد من صحة البيانات المدخلة.")
                 )
-            }
-            val entry = dirSnap.toObject(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                ?: return Result.failure(IllegalStateException("تعذّر قراءة بيانات المستخدم."))
-
-            val safeName = entry.displayName.trim().take(60).ifBlank { "مستخدم وصل" }
-            val safeHandle = normalizeHandleKey(entry.handle).let { if (it.length >= 2) it else "wasl_user" }
-            val safeBio = entry.bio.trim().take(180)
-            val safePhoto = entry.photoUrl.trim().take(500)
-
-            val contactRef = db.collection("users").document(uid).collection("contacts").document(targetUid)
-            val existingContact = contactRef.get().await()
-            if (existingContact.exists()) {
-                contactRef.update(
-                    mapOf(
-                        "displayName" to safeName,
-                        "handle" to safeHandle,
-                        "bio" to safeBio,
-                        "photoUrl" to safePhoto,
-                    )
-                ).await()
-            } else {
-                contactRef.set(
-                    mapOf(
-                        "userId" to targetUid,
-                        "displayName" to safeName,
-                        "handle" to safeHandle,
-                        "bio" to safeBio,
-                        "photoUrl" to safePhoto,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
-            }
-
-            Result.success(
-                entry.copy(
-                    userId = targetUid,
-                    displayName = safeName,
-                    handle = safeHandle,
-                    bio = safeBio,
-                    photoUrl = safePhoto,
-                )
-            )
+            Result.success(saved)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, "directory")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun saveContactFromDirectory(ownerUid: String, targetUid: String): DirectoryEntry? {
+        val dirSnap = db.collection("directory").document(targetUid).get().await()
+        if (!dirSnap.exists()) return null
+        val entry = dirSnap.toObject(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?: return null
+
+        val safeName = entry.displayName.trim().take(60).ifBlank { "مستخدم وصل" }
+        val safeHandle = normalizeHandleKey(entry.handle).let { if (it.length >= 2) it else "wasl_user" }
+        val safeBio = entry.bio.trim().take(180)
+        val safePhoto = entry.photoUrl.trim().take(60_000)
+
+        val contactRef = db.collection("users").document(ownerUid).collection("contacts").document(targetUid)
+        val existingContact = contactRef.get().await()
+        if (existingContact.exists()) {
+            contactRef.update(
+                mapOf(
+                    "displayName" to safeName,
+                    "handle" to safeHandle,
+                    "bio" to safeBio,
+                    "photoUrl" to safePhoto,
+                )
+            ).await()
+        } else {
+            contactRef.set(
+                mapOf(
+                    "userId" to targetUid,
+                    "displayName" to safeName,
+                    "handle" to safeHandle,
+                    "bio" to safeBio,
+                    "photoUrl" to safePhoto,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        }
+
+        return entry.copy(
+            userId = targetUid,
+            displayName = safeName,
+            handle = safeHandle,
+            bio = safeBio,
+            photoUrl = safePhoto,
+        )
+    }
+
+    /**
+     * Reads device phone numbers locally, hashes them with SHA-256 on device,
+     * and checks only hashed keys against /phoneLookup. Raw contacts never leave the device.
+     */
+    suspend fun matchDeviceContacts(
+        context: Context,
+        defaultCountryCode: String = "966",
+    ): Result<Int> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً."))
+
+        return try {
+            val hashedKeys = withContext(Dispatchers.IO) {
+                val hashes = LinkedHashSet<String>()
+                context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val idx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    while (cursor.moveToNext() && hashes.size < 250) {
+                        val raw = if (idx >= 0) cursor.getString(idx).orEmpty() else ""
+                        val digits = PhoneUtils.normalizePhoneDigits(raw, defaultCountryCode)
+                        if (digits.isNotEmpty()) {
+                            hashes.add(PhoneUtils.hashPhoneKey(digits))
+                        }
+                    }
+                }
+                hashes.toList()
+            }
+
+            if (hashedKeys.isEmpty()) {
+                return Result.success(0)
+            }
+
+            val matchedUids = LinkedHashSet<String>()
+            hashedKeys.chunked(12).forEach { chunk ->
+                val chunkMatches = coroutineScope {
+                    chunk.map { hash ->
+                        async {
+                            try {
+                                val snap = db.collection("phoneLookup").document(hash).get().await()
+                                if (snap.exists()) snap.getString("userId") else null
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }.awaitAll()
+                }
+                chunkMatches.forEach { candidate ->
+                    if (!candidate.isNullOrBlank() && candidate != uid) {
+                        matchedUids.add(candidate)
+                    }
+                }
+            }
+
+            var addedCount = 0
+            matchedUids.forEach { targetUid ->
+                try {
+                    if (saveContactFromDirectory(uid, targetUid) != null) {
+                        addedCount++
+                    }
+                } catch (_: Exception) {
+                    // Skip unreachable directory entry
+                }
+            }
+            Result.success(addedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SecurityException) {
+            Result.failure(IllegalStateException("يلزم منح إذن جهات الاتصال لإتمام المطابقة."))
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "phoneLookup")
             Result.failure(e)
         }
     }

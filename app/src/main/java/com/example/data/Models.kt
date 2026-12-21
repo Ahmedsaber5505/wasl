@@ -41,6 +41,8 @@ data class UserProfile(
     val bio: String = "",
     val email: String = "",
     val photoUrl: String = "",
+    val phoneNumber: String = "",
+    val phoneHash: String = "",
     val online: Boolean = true,
     val showLastSeen: Boolean = true,
     val showReadReceipts: Boolean = true,

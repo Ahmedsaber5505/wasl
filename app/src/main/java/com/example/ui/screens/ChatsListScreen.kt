@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -27,8 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.GroupAdd
@@ -71,17 +77,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.ChatFilter
 import com.example.data.ChatListItem
 import com.example.data.ChatType
 import com.example.data.DirectoryEntry
+import com.example.data.PhoneUtils
 import com.example.data.UiState
 import com.example.ui.components.DisappearBadge
 import com.example.ui.components.WaslAvatar
@@ -110,8 +119,12 @@ fun ChatsListScreen(
     onToggleUnread: (ChatListItem) -> Unit,
     onDeleteChat: (ChatListItem) -> Unit,
     isAddingContact: Boolean = false,
-    onAddContact: (String, () -> Unit) -> Unit = { _, _ -> },
+    isMatchingContacts: Boolean = false,
+    defaultCountryCode: String = "966",
+    onAddContact: (query: String, countryCode: String, onDone: () -> Unit) -> Unit = { _, _, _ -> },
+    onMatchPhoneContacts: (countryCode: String) -> Unit = {},
     onRemoveContact: (String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
 ) {
     var searchExpanded by remember { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
@@ -318,6 +331,8 @@ fun ChatsListScreen(
         NewChatSheet(
             directoryState = directoryState,
             isAddingContact = isAddingContact,
+            isMatchingContacts = isMatchingContacts,
+            defaultCountryCode = defaultCountryCode,
             onDismiss = { showNewChatSheet = false },
             onSelectPeer = { peer ->
                 showNewChatSheet = false
@@ -328,7 +343,9 @@ fun ChatsListScreen(
                 showNewGroupSheet = true
             },
             onAddContact = onAddContact,
+            onMatchPhoneContacts = onMatchPhoneContacts,
             onRemoveContact = onRemoveContact,
+            onShowMessage = onShowMessage,
         )
     }
 
@@ -597,13 +614,30 @@ private fun EmptyChatsView(
 private fun NewChatSheet(
     directoryState: UiState<List<DirectoryEntry>>,
     isAddingContact: Boolean,
+    isMatchingContacts: Boolean,
+    defaultCountryCode: String,
     onDismiss: () -> Unit,
     onSelectPeer: (DirectoryEntry) -> Unit,
     onOpenNewGroup: () -> Unit,
-    onAddContact: (String, () -> Unit) -> Unit,
+    onAddContact: (query: String, countryCode: String, onDone: () -> Unit) -> Unit,
+    onMatchPhoneContacts: (countryCode: String) -> Unit,
     onRemoveContact: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     var contactInput by remember { mutableStateOf("") }
+    var countryCode by remember(defaultCountryCode) { mutableStateOf(defaultCountryCode) }
+    var countryMenuExpanded by remember { mutableStateOf(false) }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onMatchPhoneContacts(countryCode)
+        } else {
+            onShowMessage("تم رفض إذن جهات الاتصال. يمكنك البحث يدوياً برقم الجوال أو @المعرّف.")
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -623,7 +657,7 @@ private fun NewChatSheet(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(50.dp)
                     .testTag("sheet_new_group_button"),
             ) {
                 Icon(Icons.Filled.GroupAdd, contentDescription = null)
@@ -631,13 +665,41 @@ private fun NewChatSheet(
                 Text("إنشاء مجموعة ذكية جديدة")
             }
 
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "إضافة جهة اتصال خاصة",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "إضافة بالرقم أو المعرّف",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box {
+                    TextButton(
+                        onClick = { countryMenuExpanded = true },
+                        modifier = Modifier.testTag("search_country_code_button"),
+                    ) {
+                        Text("الدولة: +$countryCode")
+                        Icon(Icons.Filled.ArrowDropDown, contentDescription = "اختيار رمز الدولة")
+                    }
+                    DropdownMenu(
+                        expanded = countryMenuExpanded,
+                        onDismissRequest = { countryMenuExpanded = false },
+                    ) {
+                        PhoneUtils.COMMON_COUNTRY_CODES.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                onClick = {
+                                    countryCode = option.code
+                                    countryMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -646,7 +708,7 @@ private fun NewChatSheet(
                 OutlinedTextField(
                     value = contactInput,
                     onValueChange = { contactInput = it.take(128) },
-                    placeholder = { Text("المعرّف @handle أو رمز الدعوة") },
+                    placeholder = { Text("رقم الجوال أو @المعرّف أو رمز الدعوة") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -657,7 +719,7 @@ private fun NewChatSheet(
                     onClick = {
                         val query = contactInput.trim()
                         if (query.isNotEmpty()) {
-                            onAddContact(query) { contactInput = "" }
+                            onAddContact(query, countryCode) { contactInput = "" }
                         }
                     },
                     enabled = !isAddingContact && contactInput.isNotBlank(),
@@ -678,7 +740,41 @@ private fun NewChatSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    val alreadyGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_CONTACTS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (alreadyGranted) {
+                        onMatchPhoneContacts(countryCode)
+                    } else {
+                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }
+                },
+                enabled = !isMatchingContacts,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("match_phone_contacts_button"),
+            ) {
+                if (isMatchingContacts) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("جارٍ مطابقة جهات الاتصال بشكل مشفّر...")
+                } else {
+                    Icon(Icons.Filled.Contacts, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("مطابقة جهات اتصال الهاتف (تشفير آمن)")
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = "جهات اتصالي الخاصة",
                 style = MaterialTheme.typography.titleSmall,
@@ -703,7 +799,7 @@ private fun NewChatSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "لحماية خصوصيتك، لا تظهر حسابات المشتركين الآخرين هنا تلقائياً.\nاطلب من صديقك معرّفه (@handle) أو رمز دعوته من «الإعدادات» وأضفه بالأعلى لتبدأ المراسلة.",
+                                text = "لحماية خصوصيتك، لا تظهر حسابات المشتركين تلقائياً.\nأضف أصدقاءك برقم الجوال أو @المعرّف أو رمز الدعوة، أو اضغط «مطابقة جهات اتصال الهاتف» لمطابقتها محلياً بتشفير SHA-256 دون رفع أرقامك.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),

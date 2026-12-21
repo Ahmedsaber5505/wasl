@@ -158,6 +158,97 @@ function deriveHandle(user) {
   return `@${base}`.slice(0, 38);
 }
 
+export const PHONE_COUNTRIES = [
+  { code: '966', label: 'السعودية +966' },
+  { code: '20', label: 'مصر +20' },
+  { code: '971', label: 'الإمارات +971' },
+  { code: '965', label: 'الكويت +965' },
+  { code: '974', label: 'قطر +974' },
+  { code: '973', label: 'البحرين +973' },
+  { code: '968', label: 'عُمان +968' },
+  { code: '962', label: 'الأردن +962' },
+  { code: '964', label: 'العراق +964' },
+  { code: '963', label: 'سوريا +963' },
+  { code: '961', label: 'لبنان +961' },
+  { code: '970', label: 'فلسطين +970' },
+  { code: '967', label: 'اليمن +967' },
+  { code: '249', label: 'السودان +249' },
+  { code: '212', label: 'المغرب +212' },
+  { code: '213', label: 'الجزائر +213' },
+  { code: '216', label: 'تونس +216' },
+  { code: '218', label: 'ليبيا +218' },
+  { code: '90', label: 'تركيا +90' },
+  { code: '1', label: 'أمريكا/كندا +1' },
+  { code: '44', label: 'بريطانيا +44' },
+];
+
+const PHONE_HASH_SALT = 'wasl:phone:v1:';
+
+export function toAsciiDigits(raw) {
+  return String(raw || '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+export function normalizePhoneDigits(raw, defaultCountryCode = '966') {
+  const ascii = toAsciiDigits(raw).trim();
+  if (!ascii) return '';
+  const hasPlus = ascii.startsWith('+');
+  const digitsOnly = ascii.replace(/\D+/g, '');
+  if (!digitsOnly) return '';
+  const cleanedDefault = toAsciiDigits(defaultCountryCode).replace(/\D+/g, '') || '966';
+
+  let fullDigits = digitsOnly;
+  if (hasPlus) {
+    fullDigits = digitsOnly;
+  } else if (digitsOnly.startsWith('00') && digitsOnly.length > 4) {
+    fullDigits = digitsOnly.slice(2);
+  } else if (digitsOnly.startsWith('0')) {
+    fullDigits = cleanedDefault + digitsOnly.replace(/^0+/, '');
+  } else if (digitsOnly.startsWith(cleanedDefault) && digitsOnly.length >= cleanedDefault.length + 7) {
+    fullDigits = digitsOnly;
+  } else if (digitsOnly.length >= 7 && digitsOnly.length <= 10) {
+    fullDigits = cleanedDefault + digitsOnly;
+  }
+  return fullDigits.length >= 8 && fullDigits.length <= 15 ? fullDigits : '';
+}
+
+export function formatPhoneE164(raw, defaultCountryCode = '966') {
+  const digits = normalizePhoneDigits(raw, defaultCountryCode);
+  return digits ? `+${digits}` : '';
+}
+
+export function detectPhoneCountryCode(storedE164, fallback = '966') {
+  const digits = toAsciiDigits(storedE164).replace(/\D+/g, '');
+  if (!digits) return fallback;
+  const sorted = [...PHONE_COUNTRIES].map((c) => c.code).sort((a, b) => b.length - a.length);
+  return sorted.find((code) => digits.startsWith(code)) || fallback;
+}
+
+export function stripPhoneCountryCode(storedE164, countryCode) {
+  const digits = toAsciiDigits(storedE164).replace(/\D+/g, '');
+  const cleanCode = toAsciiDigits(countryCode).replace(/\D+/g, '');
+  return digits.startsWith(cleanCode) && digits.length > cleanCode.length
+    ? digits.slice(cleanCode.length)
+    : digits;
+}
+
+export function looksLikePhoneQuery(raw) {
+  const ascii = toAsciiDigits(raw).trim();
+  if (!ascii || ascii.startsWith('@')) return false;
+  if (/[a-zA-Z\u0600-\u06FF]/.test(ascii)) return false;
+  return ascii.replace(/\D+/g, '').length >= 7;
+}
+
+export async function hashPhoneKey(normalizedDigits) {
+  if (!normalizedDigits) return '';
+  const bytes = new TextEncoder().encode(`${PHONE_HASH_SALT}${normalizedDigits}`);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 export function normalizeHandleKey(raw) {
   return String(raw || '')
     .trim()
@@ -339,6 +430,7 @@ export async function updateProfile(uid, updates) {
   const currentSnap = await getDoc(userRef);
   const currentData = currentSnap.exists() ? currentSnap.data() : {};
   const oldHandleKey = normalizeHandleKey(currentData.handle || '');
+  const oldPhoneHash = String(currentData.phoneHash || '').trim();
 
   let nextHandle = null;
   let newHandleKey = '';
@@ -352,6 +444,29 @@ export async function updateProfile(uid, updates) {
       const targetHandleSnap = await getDoc(doc(db, 'handles', newHandleKey));
       if (targetHandleSnap.exists() && targetHandleSnap.data()?.userId !== uid) {
         throw new Error('هذا المعرّف مستخدم بالفعل من قِبل مشترك آخر.');
+      }
+    }
+  }
+
+  let nextPhoneE164 = null;
+  let nextPhoneHash = null;
+  if (typeof updates.phoneNumber === 'string') {
+    const rawPhone = updates.phoneNumber.trim();
+    if (!rawPhone) {
+      nextPhoneE164 = '';
+      nextPhoneHash = '';
+    } else {
+      const digits = normalizePhoneDigits(rawPhone, updates.defaultCountryCode || '966');
+      if (!digits) {
+        throw new Error('رقم الجوال غير صالح. تأكد من إدخال الرقم مع رمز الدولة الصحيح.');
+      }
+      nextPhoneE164 = `+${digits}`.slice(0, 24);
+      nextPhoneHash = await hashPhoneKey(digits);
+      if (nextPhoneHash !== oldPhoneHash) {
+        const existingPhoneSnap = await getDoc(doc(db, 'phoneLookup', nextPhoneHash));
+        if (existingPhoneSnap.exists() && existingPhoneSnap.data()?.userId !== uid) {
+          throw new Error('رقم الجوال هذا مرتبط بحساب آخر بالفعل.');
+        }
       }
     }
   }
@@ -375,6 +490,10 @@ export async function updateProfile(uid, updates) {
     const cleanPhoto = sanitizeProfilePhotoUrl(updates.photoUrl);
     userPayload.photoUrl = cleanPhoto;
     dirPayload.photoUrl = cleanPhoto;
+  }
+  if (nextPhoneE164 !== null && nextPhoneHash !== null) {
+    userPayload.phoneNumber = nextPhoneE164;
+    userPayload.phoneHash = nextPhoneHash;
   }
   if (typeof updates.showLastSeen === 'boolean') userPayload.showLastSeen = updates.showLastSeen;
   if (typeof updates.showReadReceipts === 'boolean') userPayload.showReadReceipts = updates.showReadReceipts;
@@ -407,6 +526,30 @@ export async function updateProfile(uid, updates) {
       }
     }
   }
+
+  if (nextPhoneHash !== null) {
+    if (nextPhoneHash) {
+      const phoneRef = doc(db, 'phoneLookup', nextPhoneHash);
+      const pSnap = await getDoc(phoneRef);
+      if (!pSnap.exists()) {
+        await setDoc(phoneRef, {
+          userId: uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+    if (/^[a-f0-9]{64}$/.test(oldPhoneHash) && oldPhoneHash !== nextPhoneHash) {
+      try {
+        const oldPhoneRef = doc(db, 'phoneLookup', oldPhoneHash);
+        const oldPhoneSnap = await getDoc(oldPhoneRef);
+        if (oldPhoneSnap.exists() && oldPhoneSnap.data()?.userId === uid) {
+          await deleteDoc(oldPhoneRef);
+        }
+      } catch {
+        // Best effort release of previous phone hash
+      }
+    }
+  }
 }
 
 export function observeContacts(uid, onData, onError) {
@@ -422,17 +565,34 @@ export function observeContacts(uid, onData, onError) {
   );
 }
 
-export async function lookupAndAddContact(meUid, rawQuery) {
+export async function lookupAndAddContact(meUid, rawQuery, defaultCountryCode = '966') {
   const cleaned = String(rawQuery || '').trim();
   if (!cleaned) {
-    throw new Error('أدخل اسم المستخدم (@handle) أو رمز الدعوة.');
+    throw new Error('أدخل رقم الجوال أو اسم المستخدم (@handle) أو رمز الدعوة.');
   }
   const withoutAt = cleaned.replace(/^@+/, '');
   const handleKey = normalizeHandleKey(cleaned);
+  const looksPhone = looksLikePhoneQuery(cleaned);
   let targetProfile = null;
   let targetUid = '';
 
-  if (handleKey.length >= 2 && handleKey.length <= 40) {
+  if (looksPhone) {
+    const digits = normalizePhoneDigits(cleaned, defaultCountryCode);
+    if (digits) {
+      try {
+        const phoneHash = await hashPhoneKey(digits);
+        const pSnap = await getDoc(doc(db, 'phoneLookup', phoneHash));
+        if (pSnap.exists()) {
+          const uidCandidate = String(pSnap.data()?.userId || '').trim();
+          if (uidCandidate) targetUid = uidCandidate;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+  }
+
+  if (!targetUid && handleKey.length >= 2 && handleKey.length <= 40) {
     try {
       const hSnap = await getDoc(doc(db, 'handles', handleKey));
       if (hSnap.exists()) {
@@ -454,7 +614,7 @@ export async function lookupAndAddContact(meUid, rawQuery) {
     }
   }
 
-  if (!targetProfile && /^[a-zA-Z0-9_-]{1,128}$/.test(withoutAt)) {
+  if (!targetProfile && !looksPhone && /^[a-zA-Z0-9_-]{1,128}$/.test(withoutAt)) {
     if (withoutAt === meUid) {
       throw new Error('لا يمكنك إضافة حسابك الشخصي كجهة اتصال.');
     }
@@ -470,7 +630,11 @@ export async function lookupAndAddContact(meUid, rawQuery) {
   }
 
   if (!targetProfile || !targetUid) {
-    throw new Error('لم يتم العثور على هذا المستخدم. تأكد من صحة @المعرّف أو رمز الدعوة.');
+    throw new Error(
+      looksPhone
+        ? 'لم يتم العثور على مشترك بهذا الرقم. تأكد من رمز الدولة أو أن صديقك أضاف رقمه في الإعدادات.'
+        : 'لم يتم العثور على هذا المستخدم. تأكد من رقم الجوال أو @المعرّف أو رمز الدعوة.'
+    );
   }
 
   const contactRef = doc(db, 'users', meUid, 'contacts', targetUid);
@@ -478,7 +642,7 @@ export async function lookupAndAddContact(meUid, rawQuery) {
   const displayName = clampStr(targetProfile.displayName, 60, 'مستخدم وصل');
   const handle = clampStr(targetProfile.handle, 40, `@${normalizeHandleKey(targetUid) || 'wasl'}`);
   const bio = clampStr(targetProfile.bio, 180, '');
-  const photoUrl = clampStr(targetProfile.photoUrl, 500, '');
+  const photoUrl = clampStr(targetProfile.photoUrl, MAX_PHOTO_URL_LEN, '');
 
   if (existingSnap.exists()) {
     await updateDoc(contactRef, { displayName, handle, bio, photoUrl });

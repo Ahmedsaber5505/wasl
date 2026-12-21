@@ -115,6 +115,9 @@ class WaslViewModel(
     private val _isSavingProfile = MutableStateFlow(false)
     val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
 
+    private val _isMatchingContacts = MutableStateFlow(false)
+    val isMatchingContacts: StateFlow<Boolean> = _isMatchingContacts.asStateFlow()
+
     private val _chatPeerCache = MutableStateFlow<Map<String, DirectoryEntry>>(emptyMap())
     private val requestedPeerUids: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -285,6 +288,12 @@ class WaslViewModel(
                 firebaseUser.photoUrl?.toString().orEmpty()
             }
         }
+
+    val currentPhoneNumber: String
+        get() = (profileState.value as? UiState.Success)?.data?.phoneNumber.orEmpty()
+
+    val preferredCountryCode: String
+        get() = com.example.data.PhoneUtils.detectCountryCode(currentPhoneNumber, "966")
 
     private fun <T> Flow<T>.asUiState(label: String): Flow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -821,6 +830,8 @@ class WaslViewModel(
         showReadReceipts: Boolean,
         defaultDisappearHours: Long,
         photoUrl: String? = null,
+        phoneNumber: String? = null,
+        defaultCountryCode: String = "966",
         onDone: () -> Unit = {},
     ) {
         if (_isSavingProfile.value) return
@@ -835,6 +846,8 @@ class WaslViewModel(
                     showReadReceipts = showReadReceipts,
                     defaultDisappearHours = defaultDisappearHours,
                     photoUrl = photoUrl,
+                    phoneNumber = phoneNumber,
+                    defaultCountryCode = defaultCountryCode,
                 ).onSuccess {
                     _events.tryEmit("تم حفظ تعديلات الملف الشخصي بنجاح")
                     onDone()
@@ -864,12 +877,16 @@ class WaslViewModel(
         viewModelScope.launch { preferences.setNotificationSoundEnabled(enabled) }
     }
 
-    fun addContactByQuery(rawQuery: String, onAdded: (DirectoryEntry) -> Unit = {}) {
+    fun addContactByQuery(
+        rawQuery: String,
+        defaultCountryCode: String = preferredCountryCode,
+        onAdded: (DirectoryEntry) -> Unit = {},
+    ) {
         if (_isAddingContact.value) return
         viewModelScope.launch {
             _isAddingContact.value = true
             try {
-                repository.lookupAndAddContact(rawQuery)
+                repository.lookupAndAddContact(rawQuery, defaultCountryCode)
                     .onSuccess { entry ->
                         _events.tryEmit("تمت إضافة ${entry.displayName} إلى جهات اتصالك الخاصة")
                         onAdded(entry)
@@ -884,6 +901,37 @@ class WaslViewModel(
                     }
             } finally {
                 _isAddingContact.value = false
+            }
+        }
+    }
+
+    fun matchDeviceContacts(
+        context: Context,
+        defaultCountryCode: String = preferredCountryCode,
+    ) {
+        if (_isMatchingContacts.value) return
+        viewModelScope.launch {
+            _isMatchingContacts.value = true
+            try {
+                repository.matchDeviceContacts(context.applicationContext, defaultCountryCode)
+                    .onSuccess { count ->
+                        val msg = when {
+                            count == 0 -> "لم يتم العثور على مشتركين جدد في جهات اتصال هاتفك حالياً."
+                            count == 1 -> "تمت مطابقة وإضافة جهة اتصال واحدة تستخدم وصل."
+                            else -> "تمت مطابقة وإضافة $count جهات اتصال تستخدم وصل."
+                        }
+                        _events.tryEmit(msg)
+                    }
+                    .onFailure { error ->
+                        val msg = if (error is IllegalStateException) {
+                            error.message ?: "تعذّرت مطابقة جهات الاتصال."
+                        } else {
+                            friendlyErrorMessage(error)
+                        }
+                        _events.tryEmit(msg)
+                    }
+            } finally {
+                _isMatchingContacts.value = false
             }
         }
     }

@@ -48,6 +48,8 @@ service cloud.firestore {
         data.bio is string && data.bio.size() <= 180 &&
         isOptionalString(data, 'email', 120) &&
         isOptionalString(data, 'photoUrl', 60000) &&
+        isOptionalString(data, 'phoneNumber', 24) &&
+        isOptionalString(data, 'phoneHash', 64) &&
         data.online is bool &&
         data.showLastSeen is bool &&
         data.showReadReceipts is bool &&
@@ -80,6 +82,11 @@ service cloud.firestore {
     function isValidHandleClaim(data) {
       return data.userId is string && isValidId(data.userId) &&
         data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPhoneLookup(data) {
+      return data.userId is string && isValidId(data.userId) &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -207,14 +214,14 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'handle', 'bio', 'online', 'showLastSeen', 'showReadReceipts', 'defaultDisappearHours', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'bio', 'email', 'photoUrl', 'online', 'showLastSeen', 'showReadReceipts', 'defaultDisappearHours', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'bio', 'email', 'photoUrl', 'phoneNumber', 'phoneHash', 'online', 'showLastSeen', 'showReadReceipts', 'defaultDisappearHours', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
       allow update: if isOwner(userId) &&
                        isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'bio', 'email', 'photoUrl', 'online', 'showLastSeen', 'showReadReceipts', 'defaultDisappearHours', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'bio', 'email', 'photoUrl', 'phoneNumber', 'phoneHash', 'online', 'showLastSeen', 'showReadReceipts', 'defaultDisappearHours', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(userId);
 
       // Private per-user chat prefs (pin, mute, archive, unread)
@@ -310,6 +317,20 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['userId', 'handle', 'createdAt']) &&
                        isValidHandleClaim(incoming());
       allow delete: if isSignedIn() && isValidId(handleKey) && existing().userId == request.auth.uid;
+    }
+
+    // ---- /phoneLookup/{phoneHash} (Exact SHA-256 hash lookup only; listing disabled for privacy) ----
+    match /phoneLookup/{phoneHash} {
+      allow get: if isSignedIn() && phoneHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       phoneHash.matches('^[a-f0-9]{64}$') &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                       isValidPhoneLookup(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn() && phoneHash.matches('^[a-f0-9]{64}$') && existing().userId == request.auth.uid;
     }
 
     // ---- /chats/{chatId} (Conversations scoped to memberUids) ----

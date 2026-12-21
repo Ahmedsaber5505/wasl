@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Timer
@@ -40,6 +43,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -65,7 +70,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.PhoneUtils
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -113,6 +120,8 @@ fun SettingsScreen(
         showReadReceipts: Boolean,
         defaultDisappearHours: Long,
         photoUrl: String?,
+        phoneNumber: String?,
+        countryCode: String,
         onDone: () -> Unit,
     ) -> Unit,
     onSignOut: () -> Unit,
@@ -125,6 +134,7 @@ fun SettingsScreen(
     val bio = profile?.bio?.takeIf { it.isNotBlank() } ?: "متاح على تطبيق وصل"
     val handle = profile?.handle?.takeIf { it.isNotBlank() } ?: "wasl_user"
     val photoUrl = if (profile != null) profile.photoUrl else fallbackPhoto
+    val phoneNumber = profile?.phoneNumber.orEmpty()
     val showLastSeen = profile?.showLastSeen ?: true
     val showReadReceipts = profile?.showReadReceipts ?: true
     val defaultDisappear = profile?.defaultDisappearHours ?: 0L
@@ -208,6 +218,13 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (phoneNumber.isNotBlank()) {
+                            Text(
+                                text = "📞 $phoneNumber (خاص للمطابقة)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { showEditProfile = true },
@@ -292,7 +309,7 @@ fun SettingsScreen(
                         subtitle = "السماح للآخرين بمعرفة وقت تواجدك",
                         checked = showLastSeen,
                         onCheckedChange = {
-                            onUpdateProfile(displayName, bio, handle, it, showReadReceipts, defaultDisappear, null) {}
+                            onUpdateProfile(displayName, bio, handle, it, showReadReceipts, defaultDisappear, null, null, "966") {}
                         },
                     )
                     ToggleRow(
@@ -300,7 +317,7 @@ fun SettingsScreen(
                         subtitle = "إظهار علامة الصح الزمردية عند القراءة",
                         checked = showReadReceipts,
                         onCheckedChange = {
-                            onUpdateProfile(displayName, bio, handle, showLastSeen, it, defaultDisappear, null) {}
+                            onUpdateProfile(displayName, bio, handle, showLastSeen, it, defaultDisappear, null, null, "966") {}
                         },
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -313,7 +330,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = defaultDisappear == hours,
                                 onClick = {
-                                    onUpdateProfile(displayName, bio, handle, showLastSeen, showReadReceipts, hours, null) {}
+                                    onUpdateProfile(displayName, bio, handle, showLastSeen, showReadReceipts, hours, null, null, "966") {}
                                 },
                                 label = { Text(label) },
                             )
@@ -437,13 +454,15 @@ fun SettingsScreen(
             initialBio = bio,
             initialHandle = handle.removePrefix("@"),
             initialPhotoUrl = photoUrl,
+            initialPhoneNumber = phoneNumber,
             googlePhotoUrl = googlePhotoUrl,
             isSaving = isSavingProfile,
             onEncodeAvatar = onEncodeAvatar,
             onShowMessage = onShowMessage,
             onDismiss = { if (!isSavingProfile) showEditProfile = false },
-            onSave = { newName, newBio, newHandle, newPhotoUrl ->
+            onSave = { newName, newBio, newHandle, newPhotoUrl, newPhoneE164, countryCode ->
                 val photoChanged = if (newPhotoUrl != photoUrl) newPhotoUrl else null
+                val phoneChanged = if (newPhoneE164 != phoneNumber) newPhoneE164 else null
                 onUpdateProfile(
                     newName,
                     newBio,
@@ -452,6 +471,8 @@ fun SettingsScreen(
                     showReadReceipts,
                     defaultDisappear,
                     photoChanged,
+                    phoneChanged,
+                    countryCode,
                 ) {
                     showEditProfile = false
                 }
@@ -486,17 +507,28 @@ private fun EditProfileSheet(
     initialBio: String,
     initialHandle: String,
     initialPhotoUrl: String,
+    initialPhoneNumber: String,
     googlePhotoUrl: String,
     isSaving: Boolean,
     onEncodeAvatar: suspend (Uri) -> Result<String>,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (name: String, bio: String, handle: String, photoUrl: String) -> Unit,
+    onSave: (name: String, bio: String, handle: String, photoUrl: String, phoneE164: String, countryCode: String) -> Unit,
 ) {
+    val initialCountry = remember(initialPhoneNumber) {
+        PhoneUtils.detectCountryCode(initialPhoneNumber, "966")
+    }
     var name by remember { mutableStateOf(initialName) }
     var bio by remember { mutableStateOf(initialBio) }
     var handle by remember { mutableStateOf(initialHandle) }
     var draftPhoto by remember { mutableStateOf(initialPhotoUrl) }
+    var countryCode by remember { mutableStateOf(initialCountry) }
+    var phoneLocal by remember {
+        mutableStateOf(
+            if (initialPhoneNumber.isNotBlank()) PhoneUtils.stripCountryCode(initialPhoneNumber, initialCountry) else ""
+        )
+    }
+    var countryMenuExpanded by remember { mutableStateOf(false) }
     var isProcessingAvatar by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
@@ -517,8 +549,12 @@ private fun EditProfileSheet(
     }
 
     val normalizedHandle = remember(handle) { normalizeHandlePreview(handle) }
+    val normalizedPhoneE164 = remember(phoneLocal, countryCode) {
+        if (phoneLocal.trim().isEmpty()) "" else PhoneUtils.formatE164(phoneLocal, countryCode)
+    }
     val isNameValid = name.trim().isNotEmpty()
     val isHandleValid = normalizedHandle.length in 2..40
+    val isPhoneValid = phoneLocal.trim().isEmpty() || normalizedPhoneE164.isNotEmpty()
     val busy = isSaving || isProcessingAvatar
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -713,10 +749,84 @@ private fun EditProfileSheet(
                 }
             }
 
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "رقم الجوال لمطابقة جهات الاتصال (اختياري وخاص)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box {
+                    OutlinedButton(
+                        onClick = { countryMenuExpanded = true },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(56.dp)
+                            .testTag("profile_country_code_button"),
+                    ) {
+                        Text("+$countryCode")
+                        Icon(Icons.Filled.ArrowDropDown, contentDescription = "اختيار رمز الدولة")
+                    }
+                    DropdownMenu(
+                        expanded = countryMenuExpanded,
+                        onDismissRequest = { countryMenuExpanded = false },
+                    ) {
+                        PhoneUtils.COMMON_COUNTRY_CODES.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                onClick = {
+                                    countryCode = option.code
+                                    countryMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = phoneLocal,
+                    onValueChange = { phoneLocal = it.take(20) },
+                    label = { Text("رقم الجوال") },
+                    placeholder = { Text("5xxxxxxxx") },
+                    leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
+                    trailingIcon = {
+                        if (phoneLocal.isNotBlank()) {
+                            IconButton(
+                                onClick = { phoneLocal = "" },
+                                enabled = !busy,
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الرقم")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    enabled = !busy,
+                    isError = !isPhoneValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    supportingText = {
+                        Text(
+                            when {
+                                phoneLocal.trim().isEmpty() -> "يُشفّر الرقم تلقائياً (SHA-256) للمطابقة فقط ولا يظهر للغرباء"
+                                isPhoneValid -> "سيُربط الرقم $normalizedPhoneE164 بشكل مشفّر"
+                                else -> "تأكد من إدخال رقم جوال صحيح"
+                            }
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("profile_phone_input"),
+                )
+            }
+
             Spacer(Modifier.height(4.dp))
             Button(
-                onClick = { onSave(name.trim(), bio.trim(), normalizedHandle, draftPhoto) },
-                enabled = isNameValid && isHandleValid && !busy,
+                onClick = { onSave(name.trim(), bio.trim(), normalizedHandle, draftPhoto, normalizedPhoneE164, countryCode) },
+                enabled = isNameValid && isHandleValid && isPhoneValid && !busy,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()

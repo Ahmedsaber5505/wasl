@@ -33,6 +33,10 @@ import {
   toggleStatusLike,
   deleteStatus,
   getCurrentGooglePhotoUrl,
+  PHONE_COUNTRIES,
+  formatPhoneE164,
+  detectPhoneCountryCode,
+  stripPhoneCountryCode,
   MAX_FILE_BYTES,
   MAX_VIDEO_BYTES,
   MAX_PHOTO_URL_LEN,
@@ -1539,10 +1543,24 @@ function openDisappearModal() {
 // ---- New Chat / Group Modal ----
 function openNewChatModal() {
   const peers = state.directory.filter((u) => u.userId !== state.me?.userId);
+  const preferredCode = detectPhoneCountryCode(state.me?.phoneNumber || '', '966');
+  const countrySelect = el(
+    'select',
+    {
+      className: 'field-input',
+      style: 'width:auto; min-width:128px;',
+      title: 'رمز الدولة',
+    },
+    PHONE_COUNTRIES.map((c) => {
+      const opt = el('option', { value: c.code, text: c.label });
+      if (c.code === preferredCode) opt.selected = true;
+      return opt;
+    })
+  );
   const addInput = el('input', {
     type: 'text',
     className: 'field-input',
-    placeholder: 'أدخل @المعرّف أو رمز الدعوة…',
+    placeholder: 'رقم الجوال أو @المعرّف أو رمز الدعوة…',
   });
   const addBtn = el('button', {
     type: 'button',
@@ -1551,19 +1569,19 @@ function openNewChatModal() {
   });
   const addHint = el('div', {
     className: 'media-sub',
-    text: 'لا تظهر قائمة المشتركين لأحد حفاظاً على الخصوصية. أضف فقط من تملك معرّفه أو رمز دعوته.',
+    text: 'لا تظهر قائمة المشتركين لأحد حفاظاً على الخصوصية. أضف أصدقاءك برقم الجوال (مشفّر) أو @المعرّف أو رمز الدعوة.',
   });
 
   const handleAddContact = async () => {
     const q = addInput.value.trim();
     if (!q) {
-      showToast('أدخل @المعرّف أو رمز الدعوة أولاً.');
+      showToast('أدخل رقم الجوال أو @المعرّف أو رمز الدعوة أولاً.');
       return;
     }
     addBtn.disabled = true;
     addBtn.textContent = '…';
     try {
-      const added = await lookupAndAddContact(state.me.userId, q);
+      const added = await lookupAndAddContact(state.me.userId, q, countrySelect.value);
       addInput.value = '';
       if (!state.directoryMap.has(added.userId)) {
         state.directory = [...state.directory, added].sort((a, b) =>
@@ -1593,11 +1611,13 @@ function openNewChatModal() {
   const addRow = el(
     'div',
     {
-      style: 'display:flex; gap:8px; align-items:center;',
+      style: 'display:flex; gap:8px; align-items:center; flex-wrap:wrap;',
     },
     [
+      countrySelect,
       (() => {
         addInput.style.flex = '1';
+        addInput.style.minWidth = '160px';
         return addInput;
       })(),
       addBtn,
@@ -1919,6 +1939,53 @@ function openSettingsModal() {
     ]
   );
 
+  const initialPhone = typeof state.me?.phoneNumber === 'string' ? state.me.phoneNumber : '';
+  const initialCountry = detectPhoneCountryCode(initialPhone, '966');
+  const phoneCountrySelect = el(
+    'select',
+    {
+      className: 'field-input',
+      style: 'width:auto; min-width:130px;',
+    },
+    PHONE_COUNTRIES.map((c) => {
+      const opt = el('option', { value: c.code, text: c.label });
+      if (c.code === initialCountry) opt.selected = true;
+      return opt;
+    })
+  );
+  const phoneInput = el('input', {
+    type: 'tel',
+    className: 'field-input',
+    dir: 'ltr',
+    style: 'flex:1;',
+    value: initialPhone ? stripPhoneCountryCode(initialPhone, initialCountry) : '',
+    maxlength: '20',
+    placeholder: '5xxxxxxxx',
+  });
+  const phoneHint = el('div', {
+    className: 'media-sub',
+    text: 'يُشفّر الرقم (SHA-256) للمطابقة فقط ولا يظهر للغرباء.',
+  });
+  const refreshPhoneHint = () => {
+    const raw = phoneInput.value.trim();
+    if (!raw) {
+      phoneHint.textContent = 'اختياري: أضف رقمك ليجدك أصدقاؤك بالرقم (يُشفّر بـ SHA-256 ولا يظهر للغرباء).';
+    } else {
+      const e164 = formatPhoneE164(raw, phoneCountrySelect.value);
+      phoneHint.textContent = e164
+        ? `سيُربط الرقم ${e164} بشكل مشفّر.`
+        : 'تأكد من إدخال رقم جوال صحيح.';
+    }
+  };
+  phoneInput.addEventListener('input', refreshPhoneHint);
+  phoneCountrySelect.addEventListener('change', refreshPhoneHint);
+  refreshPhoneHint();
+
+  const phoneRow = el('div', { style: 'display:flex; gap:8px; align-items:center;' }, [
+    phoneCountrySelect,
+    phoneInput,
+  ]);
+
   const saveBtn = el('button', {
     type: 'button',
     className: 'btn-primary',
@@ -1934,6 +2001,12 @@ function openSettingsModal() {
         showToast('المعرّف يجب أن يتكوّن من حرفين إنجليزيين أو أرقام على الأقل.');
         return;
       }
+      const rawPhone = phoneInput.value.trim();
+      const nextPhoneE164 = rawPhone ? formatPhoneE164(rawPhone, phoneCountrySelect.value) : '';
+      if (rawPhone && !nextPhoneE164) {
+        showToast('رقم الجوال غير صالح. تأكد من الرقم ورمز الدولة.');
+        return;
+      }
       saveBtn.disabled = true;
       saveBtn.textContent = 'جارٍ الحفظ…';
       try {
@@ -1944,6 +2017,10 @@ function openSettingsModal() {
         };
         if (draftPhoto !== initialPhoto) {
           updates.photoUrl = draftPhoto;
+        }
+        if (nextPhoneE164 !== initialPhone) {
+          updates.phoneNumber = nextPhoneE164;
+          updates.defaultCountryCode = phoneCountrySelect.value;
         }
         await updateProfile(state.me.userId, updates);
         showToast('تم حفظ ملفك الشخصي بنجاح.');
@@ -2091,6 +2168,9 @@ function openSettingsModal() {
       ]),
       bioInput,
       bioPresetsRow,
+      el('label', { className: 'field-label', text: 'رقم الجوال للمطابقة (خاص واختياري)' }),
+      phoneRow,
+      phoneHint,
       saveBtn,
       el('hr', { className: 'modal-hr' }),
       shareSection,

@@ -203,6 +203,7 @@ private fun WaslAuthenticatedShell(
     val downloadingMediaIds by viewModel.downloadingMediaIds.collectAsStateWithLifecycle()
     val isAddingContact by viewModel.isAddingContact.collectAsStateWithLifecycle()
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
+    val isMatchingContacts by viewModel.isMatchingContacts.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -455,10 +456,16 @@ private fun WaslAuthenticatedShell(
                                         onToggleUnread = viewModel::toggleChatUnread,
                                         onDeleteChat = { item -> viewModel.deleteChat(item.chat.id) },
                                         isAddingContact = isAddingContact,
-                                        onAddContact = { query, onDone ->
-                                            viewModel.addContactByQuery(query) { onDone() }
+                                        isMatchingContacts = isMatchingContacts,
+                                        defaultCountryCode = viewModel.preferredCountryCode,
+                                        onAddContact = { query, countryCode, onDone ->
+                                            viewModel.addContactByQuery(query, countryCode) { onDone() }
+                                        },
+                                        onMatchPhoneContacts = { countryCode ->
+                                            viewModel.matchDeviceContacts(context, countryCode)
                                         },
                                         onRemoveContact = viewModel::removeContact,
+                                        onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                                     )
                                 }
                                 WaslTab.STATUSES -> {
@@ -499,7 +506,7 @@ private fun WaslAuthenticatedShell(
                                         onSetNotificationSoundEnabled = viewModel::setNotificationSoundEnabled,
                                         onTestNotificationSound = viewModel::testNotificationSound,
                                         onEncodeAvatar = { uri -> viewModel.encodeAvatarUri(context, uri) },
-                                        onUpdateProfile = { name, bio, handle, lastSeen, readReceipts, disappear, photoUrl, onDone ->
+                                        onUpdateProfile = { name, bio, handle, lastSeen, readReceipts, disappear, photoUrl, phoneNumber, countryCode, onDone ->
                                             viewModel.updateProfile(
                                                 displayName = name,
                                                 bio = bio,
@@ -508,6 +515,8 @@ private fun WaslAuthenticatedShell(
                                                 showReadReceipts = readReceipts,
                                                 defaultDisappearHours = disappear,
                                                 photoUrl = photoUrl,
+                                                phoneNumber = phoneNumber,
+                                                defaultCountryCode = countryCode,
                                                 onDone = onDone,
                                             )
                                         },
