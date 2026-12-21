@@ -9,8 +9,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -84,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -124,7 +127,11 @@ import com.example.ui.theme.IncomingBubbleDark
 import com.example.ui.theme.IncomingBubbleLight
 import com.example.ui.theme.Mint400
 import com.example.ui.theme.OutgoingBubbleDark
+import com.example.ui.theme.OutgoingBubbleEndDark
+import com.example.ui.theme.OutgoingBubbleEndLight
 import com.example.ui.theme.OutgoingBubbleLight
+import com.example.ui.theme.OutgoingBubbleStartDark
+import com.example.ui.theme.OutgoingBubbleStartLight
 import com.example.ui.theme.RoseMissed
 import kotlinx.coroutines.delay
 
@@ -802,14 +809,9 @@ private fun MessageBubble(
     onToggleChecklist: (Int) -> Unit,
     onLongPressOrTap: () -> Unit,
 ) {
-    val bubbleColor = when {
-        isMine && isDark -> OutgoingBubbleDark
-        isMine -> OutgoingBubbleLight
-        isDark -> IncomingBubbleDark
-        else -> IncomingBubbleLight
-    }
+    val incomingColor = if (isDark) IncomingBubbleDark else IncomingBubbleLight
     val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
-    val metaColor = if (isMine) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val metaColor = if (isMine) Color.White.copy(alpha = 0.76f) else MaterialTheme.colorScheme.onSurfaceVariant
 
     val bubbleShape = RoundedCornerShape(
         topStart = 20.dp,
@@ -818,18 +820,41 @@ private fun MessageBubble(
         bottomEnd = if (isMine) 20.dp else 6.dp,
     )
 
+    val outgoingBrush = remember(isDark) {
+        if (isDark) {
+            Brush.linearGradient(listOf(OutgoingBubbleStartDark, OutgoingBubbleEndDark))
+        } else {
+            Brush.linearGradient(listOf(OutgoingBubbleStartLight, OutgoingBubbleEndLight))
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isMine) Alignment.Start else Alignment.End,
     ) {
         Surface(
-            color = bubbleColor,
+            color = if (isMine) Color.Transparent else incomingColor,
             shape = bubbleShape,
-            tonalElevation = if (isMine) 1.dp else 2.dp,
-            shadowElevation = 1.dp,
+            tonalElevation = if (isMine) 0.dp else 1.dp,
+            shadowElevation = if (isMine) 2.dp else 1.dp,
+            border = if (isMine) {
+                BorderStroke(
+                    width = 0.8.dp,
+                    color = Gold300.copy(alpha = if (isDark) 0.22f else 0.18f),
+                )
+            } else {
+                BorderStroke(
+                    width = 0.8.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.75f),
+                )
+            },
             modifier = Modifier
                 .widthIn(max = 300.dp)
                 .clip(bubbleShape)
+                .then(
+                    if (isMine) Modifier.background(brush = outgoingBrush, shape = bubbleShape)
+                    else Modifier,
+                )
                 .combinedClickable(
                     onClick = onLongPressOrTap,
                     onLongClick = onLongPressOrTap,
@@ -846,28 +871,41 @@ private fun MessageBubble(
                     Spacer(Modifier.height(2.dp))
                 }
 
-                // Reply Quote Preview
+                // Reply Quote Preview with vertical accent bar
                 if (message.replyToText.isNotBlank()) {
                     Surface(
-                        color = if (isMine) Color.Black.copy(alpha = 0.18f)
-                        else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (isMine) Color.Black.copy(alpha = 0.2f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text(
-                                text = message.replyToSender,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isMine) Gold300 else MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
+                        Row(
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (isMine) Gold300 else MaterialTheme.colorScheme.primary),
                             )
-                            Text(
-                                text = message.replyToText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = metaColor,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = message.replyToSender,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isMine) Gold300 else MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = message.replyToText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = metaColor,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }

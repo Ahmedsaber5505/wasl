@@ -5,9 +5,11 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +78,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -94,7 +99,11 @@ import com.example.data.PhoneUtils
 import com.example.data.UiState
 import com.example.ui.components.DisappearBadge
 import com.example.ui.components.WaslAvatar
+import com.example.ui.components.WaslBrandHeader
 import com.example.ui.components.formatWaslTime
+import com.example.ui.theme.Emerald600
+import com.example.ui.theme.Emerald900
+import com.example.ui.theme.Gold300
 import com.example.ui.theme.Gold500
 import com.example.ui.theme.Mint400
 
@@ -132,65 +141,80 @@ fun ChatsListScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Sleek Header Bar
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            // Signature Wasl Brand Header
+            WaslBrandHeader(
+                title = if (showArchived) "المؤرشفة" else "وصل",
+                subtitle = if (showArchived) "محادثات مخفية بعيداً عن الرئيسية" else "تواصل أذكى وأكثر خصوصية",
+                showEmblem = !showArchived,
+                actions = {
+                    IconButton(
+                        onClick = {
+                            searchExpanded = !searchExpanded
+                            if (!searchExpanded) onSearchChange("")
+                        },
+                        modifier = Modifier.testTag("toggle_search_button"),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (showArchived) "المؤرشفة" else "وصل",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = if (showArchived) "محادثات مخفية بعيداً عن الرئيسية" else "تواصل أذكى وأسرع",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                searchExpanded = !searchExpanded
-                                if (!searchExpanded) onSearchChange("")
-                            },
-                            modifier = Modifier.testTag("toggle_search_button"),
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (searchExpanded) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                ),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
                                 contentDescription = "بحث",
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = if (searchExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        IconButton(
-                            onClick = onToggleArchived,
-                            modifier = Modifier.testTag("toggle_archived_button"),
+                    }
+                    IconButton(
+                        onClick = onToggleArchived,
+                        modifier = Modifier.testTag("toggle_archived_button"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (showArchived) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                ),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = if (showArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
                                 contentDescription = if (showArchived) "عرض الرئيسية" else "المؤرشفة",
                                 tint = if (showArchived) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        IconButton(
-                            onClick = { showNewGroupSheet = true },
-                            modifier = Modifier.testTag("new_group_button"),
+                    }
+                    IconButton(
+                        onClick = { showNewGroupSheet = true },
+                        modifier = Modifier.testTag("new_group_button"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.GroupAdd,
                                 contentDescription = "مجموعة جديدة",
                                 tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
-
+                },
+                extraContent = {
                     AnimatedVisibility(visible = searchExpanded) {
                         OutlinedTextField(
                             value = searchQuery,
@@ -235,19 +259,30 @@ fun ChatsListScreen(
                             FilterChip(
                                 selected = selected,
                                 onClick = { onFilterChange(filter) },
-                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    selectedBorderColor = Gold500.copy(alpha = 0.5f),
                                 ),
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.testTag("filter_${filter.name.lowercase()}"),
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
+                },
+            )
 
             when (chatsState) {
                 is UiState.Loading -> {
@@ -315,15 +350,41 @@ fun ChatsListScreen(
 
         FloatingActionButton(
             onClick = { showNewChatSheet = true },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
             shape = RoundedCornerShape(18.dp),
+            elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+            ),
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(20.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    ambientColor = Emerald900.copy(alpha = 0.45f),
+                    spotColor = Emerald600.copy(alpha = 0.45f),
+                )
+                .background(
+                    brush = Brush.linearGradient(listOf(Emerald600, Emerald900)),
+                    shape = RoundedCornerShape(18.dp),
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(Gold300.copy(alpha = 0.72f), Gold500.copy(alpha = 0.25f)),
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                )
                 .testTag("new_chat_fab"),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = "محادثة جديدة")
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = "محادثة جديدة",
+                tint = Gold300,
+                modifier = Modifier.size(26.dp),
+            )
         }
     }
 
@@ -378,19 +439,28 @@ private fun ChatRowCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { menuExpanded = true },
             )
             .testTag("chat_row_${item.chat.id}"),
         color = if (item.pref.pinned) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.30f)
         } else {
             MaterialTheme.colorScheme.surface
         },
-        shape = RoundedCornerShape(18.dp),
+        shadowElevation = if (item.pref.unread) 2.dp else 0.5.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                item.pref.unread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+                item.pref.pinned -> Gold500.copy(alpha = 0.32f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+            },
+        ),
+        shape = RoundedCornerShape(20.dp),
     ) {
         Row(
             modifier = Modifier

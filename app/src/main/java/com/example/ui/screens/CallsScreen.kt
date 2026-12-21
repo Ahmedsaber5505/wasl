@@ -76,6 +76,7 @@ import com.example.data.DirectoryEntry
 import com.example.data.LiveCallSignal
 import com.example.data.UiState
 import com.example.ui.components.WaslAvatar
+import com.example.ui.components.WaslBrandHeader
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatWaslTime
 import com.example.ui.theme.Emerald900
@@ -96,27 +97,11 @@ fun CallsScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "المكالمات",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = "سجل المكالمات الصوتية والمرئية",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+            WaslBrandHeader(
+                title = "المكالمات",
+                subtitle = "سجل المكالمات الصوتية والمرئية",
+                showEmblem = true,
+                extraContent = {
                     Row(
                         modifier = Modifier
                             .padding(horizontal = 16.dp)
@@ -134,9 +119,8 @@ fun CallsScreen(
                             label = { Text("الفائتة") },
                         )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
+                },
+            )
 
             when (callsState) {
                 is UiState.Loading -> {

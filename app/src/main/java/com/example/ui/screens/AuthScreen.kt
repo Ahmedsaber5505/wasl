@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,6 +43,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,9 +58,12 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
+import com.example.ui.components.WaslBrandEmblem
+import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Emerald900
 import com.example.ui.theme.Emerald950
 import com.example.ui.theme.Gold300
+import com.example.ui.theme.Gold500
 import com.example.ui.theme.Mint400
 import kotlinx.coroutines.delay
 
@@ -90,10 +96,36 @@ fun AuthScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Emerald950, Emerald900, MaterialTheme.colorScheme.background)
+                    colors = listOf(Emerald950, Emerald900, Emerald800.copy(alpha = 0.92f), Emerald950),
                 )
             ),
     ) {
+        // Soft ambient luminous emerald/gold glow orbs
+        Box(
+            modifier = Modifier
+                .size(260.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 80.dp, y = (-60).dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Mint400.copy(alpha = 0.22f), Color.Transparent),
+                    )
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .size(240.dp)
+                .align(Alignment.BottomStart)
+                .offset(x = (-70).dp, y = 70.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Gold500.copy(alpha = 0.18f), Color.Transparent),
+                    )
+                ),
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -105,49 +137,68 @@ fun AuthScreen(
                 .align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Hero Editorial Artwork (decoded off main thread via Coil)
+            // Luxury Brand Hero Card with Overlapping Emblem
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Emerald950),
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.BottomCenter,
             ) {
-                AsyncImage(
-                    model = R.drawable.img_auth_hero_1797704187611,
-                    contentDescription = "وصل للمراسلة الفورية",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Emerald950.copy(alpha = 0.72f))
-                            )
-                        ),
-                )
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 16.dp),
-                    color = Emerald950.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(999.dp),
+                        .fillMaxWidth()
+                        .padding(bottom = 26.dp)
+                        .height(212.dp)
+                        .shadow(18.dp, RoundedCornerShape(30.dp), ambientColor = Emerald950, spotColor = Mint400.copy(alpha = 0.25f))
+                        .clip(RoundedCornerShape(30.dp))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                listOf(Gold300.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f), Mint400.copy(alpha = 0.40f))
+                            ),
+                            shape = RoundedCornerShape(30.dp),
+                        )
+                        .background(Emerald950),
                 ) {
-                    Text(
-                        text = "وصل • WASL",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Gold300,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    AsyncImage(
+                        model = R.drawable.img_wasl_luxury_hero_1797872695806,
+                        contentDescription = "وصل للمراسلة الفورية",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Emerald950.copy(alpha = 0.62f))
+                                )
+                            ),
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 14.dp),
+                        color = Emerald950.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Gold300.copy(alpha = 0.45f)),
+                    ) {
+                        Text(
+                            text = "وصل • WASL",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Gold300,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp),
+                        )
+                    }
                 }
+                WaslBrandEmblem(
+                    size = 64.dp,
+                    modifier = Modifier.shadow(14.dp, RoundedCornerShape(20.dp)),
+                )
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(18.dp))
 
             Text(
                 text = "تواصل أسرع،\nأذكى، وأكثر خصوصية",
@@ -159,20 +210,27 @@ fun AuthScreen(
             Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "الجيل الجديد من المراسلة الفورية العربية مع تنظيم ذكي، تصويتات حية، ومهام جماعية في مكان واحد.",
+                text = "الجيل الجديد من المراسلة الفورية العربية بهوية فاخرة، خصوصية مشفّرة، ومكالمات عالية الجودة.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color.White.copy(alpha = 0.80f),
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(22.dp))
 
-            // Feature Highlights Card
+            // Frosted Luxury Feature Highlights Card
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(Gold300.copy(alpha = 0.35f), Color.White.copy(alpha = 0.12f))
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                    ),
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
+                color = Color.White.copy(alpha = 0.08f),
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -187,14 +245,14 @@ fun AuthScreen(
                     FeatureRow(
                         icon = Icons.Filled.Poll,
                         tint = Gold300,
-                        title = "تصويتات وقوائم مهام داخل الدردشة",
-                        subtitle = "اتخذ القرارات ونظّم المهام مع فريقك وعائلتك مباشرة.",
+                        title = "وسائط وتصويتات ومهام داخل الدردشة",
+                        subtitle = "شارك الصور والفيديو والقرارات مع فريقك وعائلتك مباشرة.",
                     )
                     FeatureRow(
                         icon = Icons.Filled.Shield,
-                        tint = MaterialTheme.colorScheme.primary,
-                        title = "خصوصية عالية ورسائل مؤقتة",
-                        subtitle = "تحكم في آخر ظهور ومؤشرات القراءة ومؤقت الاختفاء.",
+                        tint = Color(0xFF7DE8CE),
+                        title = "خصوصية مشفّرة ومطابقة آمنة",
+                        subtitle = "حسابك غير ظاهر للغرباء، ومطابقة الأرقام محمية بتشفير SHA-256.",
                     )
                 }
             }
@@ -216,7 +274,7 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(22.dp))
 
             Button(
                 onClick = {
@@ -245,6 +303,7 @@ fun AuthScreen(
                     containerColor = Gold300,
                     contentColor = Emerald950,
                 ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
@@ -282,7 +341,8 @@ private fun FeatureRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(tint.copy(alpha = 0.14f)),
+                .background(tint.copy(alpha = 0.16f))
+                .border(1.dp, tint.copy(alpha = 0.30f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -297,12 +357,12 @@ private fun FeatureRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = Color.White,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color.White.copy(alpha = 0.72f),
             )
         }
     }

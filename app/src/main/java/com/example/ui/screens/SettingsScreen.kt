@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +70,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -78,6 +84,13 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.WallpaperStyle
 import com.example.ui.components.WaslAvatar
+import com.example.ui.components.WaslBrandHeader
+import com.example.ui.theme.Emerald600
+import com.example.ui.theme.Emerald900
+import com.example.ui.theme.Emerald950
+import com.example.ui.theme.Gold300
+import com.example.ui.theme.Gold500
+import com.example.ui.theme.Mint400
 import kotlinx.coroutines.launch
 
 private val QUICK_BIO_PRESETS = listOf(
@@ -142,23 +155,11 @@ fun SettingsScreen(
     var showEditProfile by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "الإعدادات والخصوصية",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        }
+        WaslBrandHeader(
+            title = "الإعدادات والخصوصية",
+            subtitle = "ملفك الشخصي، الخصوصية، والمظهر",
+            showEmblem = true,
+        )
 
         Column(
             modifier = Modifier
@@ -167,14 +168,24 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Profile Card
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(22.dp),
-                tonalElevation = 2.dp,
+            // Signature Velvet Emerald & Gold Profile Card
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .shadow(8.dp, RoundedCornerShape(24.dp), spotColor = Emerald900.copy(alpha = 0.35f))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Emerald950, Emerald900, Emerald600.copy(alpha = 0.92f)),
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(Gold300.copy(alpha = 0.65f), Color.White.copy(alpha = 0.14f), Mint400.copy(alpha = 0.45f))
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                    )
                     .clickable { showEditProfile = true }
                     .testTag("profile_card"),
             ) {
@@ -186,12 +197,12 @@ fun SettingsScreen(
                         WaslAvatar(
                             name = displayName,
                             photoUrl = photoUrl,
-                            size = 64.dp,
+                            size = 66.dp,
                             hasStoryRing = true,
                         )
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = Gold300,
                             tonalElevation = 2.dp,
                             modifier = Modifier.size(24.dp),
                         ) {
@@ -199,30 +210,44 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.CameraAlt,
                                     contentDescription = "تعديل الصورة الشخصية",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    tint = Emerald950,
                                     modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
                     }
                     Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(displayName, style = MaterialTheme.typography.titleLarge)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
                         Text(
-                            text = "@${handle.removePrefix("@")}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = displayName,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
                         )
+                        Surface(
+                            color = Color.White.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(0.8.dp, Gold300.copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                text = "@${handle.removePrefix("@")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Gold300,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                            )
+                        }
                         Text(
                             text = bio,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Color.White.copy(alpha = 0.80f),
                         )
                         if (phoneNumber.isNotBlank()) {
                             Text(
                                 text = "📞 $phoneNumber (خاص للمطابقة)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = Mint400,
                             )
                         }
                     }
@@ -230,7 +255,21 @@ fun SettingsScreen(
                         onClick = { showEditProfile = true },
                         modifier = Modifier.testTag("edit_profile_button"),
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = "تعديل الملف الشخصي")
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Gold300.copy(alpha = 0.40f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "تعديل الملف الشخصي",
+                                tint = Gold300,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }

@@ -1,13 +1,20 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,8 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +65,140 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/** Bespoke Wasl brand mark: emerald squircle, gold hairline rim, interlocking connection arcs. */
+@Composable
+fun WaslBrandEmblem(
+    size: Dp = 40.dp,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape((size.value * 0.30f).dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Emerald600, Emerald900, Color(0xFF041A18)),
+                )
+            )
+            .border(
+                width = 1.2.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(Gold300, Gold500.copy(alpha = 0.45f), Mint400.copy(alpha = 0.55f)),
+                ),
+                shape = shape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(size * 0.60f)) {
+            val w = this.size.width
+            val h = this.size.height
+            val stroke = Stroke(width = w * 0.13f, cap = StrokeCap.Round)
+            drawArc(
+                brush = Brush.linearGradient(listOf(Mint400, Gold300)),
+                startAngle = 35f,
+                sweepAngle = 250f,
+                useCenter = false,
+                topLeft = Offset(w * 0.08f, h * 0.10f),
+                size = Size(w * 0.84f, h * 0.80f),
+                style = stroke,
+            )
+            drawArc(
+                brush = Brush.linearGradient(listOf(Gold300, Color.White)),
+                startAngle = 215f,
+                sweepAngle = 195f,
+                useCenter = false,
+                topLeft = Offset(w * 0.24f, h * 0.26f),
+                size = Size(w * 0.52f, h * 0.48f),
+                style = Stroke(width = w * 0.10f, cap = StrokeCap.Round),
+            )
+            drawCircle(
+                color = Gold300,
+                radius = w * 0.09f,
+                center = Offset(w * 0.78f, h * 0.24f),
+            )
+        }
+    }
+}
+
+/** Refined unified header shared across Chats, Statuses, Calls, and Settings tabs. */
+@Composable
+fun WaslBrandHeader(
+    title: String,
+    subtitle: String = "",
+    showEmblem: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+    extraContent: @Composable ColumnScope.() -> Unit = {},
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.045f),
+                            MaterialTheme.colorScheme.surface,
+                        )
+                    )
+                ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showEmblem) {
+                    WaslBrandEmblem(size = 40.dp)
+                    Spacer(Modifier.width(12.dp))
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    content = actions,
+                )
+            }
+            extraContent()
+            // Subtle champagne-gold hairline brand signature
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.outlineVariant,
+                                Gold500.copy(alpha = 0.42f),
+                                MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        )
+                    ),
+            )
+        }
+    }
+}
 
 @Composable
 fun WaslAvatar(

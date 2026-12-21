@@ -65,6 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.StatusPost
 import com.example.data.UiState
 import com.example.ui.components.WaslAvatar
+import com.example.ui.components.WaslBrandHeader
 import com.example.ui.components.formatWaslTime
 import com.example.ui.theme.RoseMissed
 import com.example.ui.theme.StatusPalettePairs
@@ -85,30 +86,11 @@ fun StatusesScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "الحالات",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = "شارك لحظاتك وأفكارك بتصاميم فاخرة",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
+            WaslBrandHeader(
+                title = "الحالات",
+                subtitle = "شارك لحظاتك وأفكارك بتصاميم فاخرة",
+                showEmblem = true,
+            )
 
             // My Status Quick Card
             Surface(
