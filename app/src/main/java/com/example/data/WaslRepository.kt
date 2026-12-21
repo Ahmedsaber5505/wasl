@@ -138,6 +138,9 @@ class WaslRepository(private val db: FirebaseFirestore) {
                 }
             }
 
+            currentPath = "handles/${normalizeHandleKey(safeHandle)}"
+            claimHandleSafely(uid, safeHandle)
+
             currentPath = "chats/self_${uid.take(40)}"
             currentOp = OperationType.WRITE
             ensureSelfNotesChat(uid, cleanName)
@@ -257,6 +260,7 @@ class WaslRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
+            claimHandleSafely(uid, safeHandle)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -266,21 +270,151 @@ class WaslRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // ---- Directory (Discoverable Contacts) ----
+    private fun normalizeHandleKey(raw: String): String =
+        raw.trim()
+            .removePrefix("@")
+            .lowercase()
+            .replace(Regex("[^a-z0-9_-]+"), "_")
+            .trim('_')
+            .take(40)
 
-    fun observeDirectory(): Flow<List<DirectoryEntry>> = flow {
+    private suspend fun claimHandleSafely(uid: String, rawHandle: String) {
+        val key = normalizeHandleKey(rawHandle)
+        if (key.length < 2) return
+        try {
+            val handleRef = db.collection("handles").document(key)
+            val snap = handleRef.get().await()
+            if (!snap.exists()) {
+                handleRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "handle" to key,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            } else if (snap.getString("userId") == uid) {
+                handleRef.update(
+                    mapOf("handle" to key)
+                ).await()
+            }
+        } catch (_: Exception) {
+            // Best-effort: never fail sign-in or profile save if handle is already taken
+        }
+    }
+
+    // ---- Private Per-User Contacts (No global subscriber listing) ----
+
+    fun observeContacts(userId: String): Flow<List<DirectoryEntry>> = flow {
         val uid = requireUserId()
+        check(uid == userId)
+        val path = "users/$uid/contacts"
         emitAll(
-            db.collection("directory")
-                .whereEqualTo("discoverable", true)
+            db.collection("users").document(uid).collection("contacts")
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.userId != uid }
+                        .filter { it.userId.isNotBlank() && it.userId != uid }
                         .sortedBy { it.displayName }
                 }
-                .logFirestoreErrors(OperationType.LIST, "directory", uid)
+                .logFirestoreErrors(OperationType.LIST, path, uid)
         )
+    }
+
+    suspend fun lookupAndAddContact(rawQuery: String): Result<DirectoryEntry> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً."))
+        val trimmed = rawQuery.trim()
+        if (trimmed.isBlank()) {
+            return Result.failure(IllegalArgumentException("أدخل المعرّف (@handle) أو رمز الدعوة الخاص بالشخص."))
+        }
+
+        return try {
+            var targetUid: String? = null
+
+            // 1. Exact handle lookup via /handles/{handleKey}
+            val handleKey = normalizeHandleKey(trimmed)
+            if (handleKey.length in 2..40 && Regex("^[a-zA-Z0-9_\\-]+$").matches(handleKey)) {
+                val handleSnap = try {
+                    db.collection("handles").document(handleKey).get().await()
+                } catch (_: Exception) {
+                    null
+                }
+                if (handleSnap != null && handleSnap.exists()) {
+                    targetUid = handleSnap.getString("userId")
+                }
+            }
+
+            // 2. Direct exact UID fallback (invite code copied from Settings)
+            if (targetUid.isNullOrBlank() && Regex("^[a-zA-Z0-9_\\-]{6,128}$").matches(trimmed)) {
+                targetUid = trimmed
+            }
+
+            if (targetUid.isNullOrBlank()) {
+                return Result.failure(
+                    IllegalArgumentException("لم يتم العثور على مستخدم بهذا المعرّف. تأكد من كتابته بشكل صحيح أو استخدم رمز الدعوة.")
+                )
+            }
+            if (targetUid == uid) {
+                return Result.failure(IllegalArgumentException("لا يمكنك إضافة حسابك الشخصي إلى جهات الاتصال."))
+            }
+
+            val dirSnap = db.collection("directory").document(targetUid).get().await()
+            if (!dirSnap.exists()) {
+                return Result.failure(
+                    IllegalArgumentException("لم يتم العثور على هذا المستخدم. تأكد من صحة المعرّف أو رمز الدعوة.")
+                )
+            }
+            val entry = dirSnap.toObject(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return Result.failure(IllegalStateException("تعذّر قراءة بيانات المستخدم."))
+
+            val safeName = entry.displayName.trim().take(60).ifBlank { "مستخدم وصل" }
+            val safeHandle = normalizeHandleKey(entry.handle).let { if (it.length >= 2) it else "wasl_user" }
+            val safeBio = entry.bio.trim().take(180)
+            val safePhoto = entry.photoUrl.trim().take(500)
+
+            val contactRef = db.collection("users").document(uid).collection("contacts").document(targetUid)
+            contactRef.set(
+                mapOf(
+                    "userId" to targetUid,
+                    "displayName" to safeName,
+                    "handle" to safeHandle,
+                    "bio" to safeBio,
+                    "photoUrl" to safePhoto,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+
+            Result.success(
+                entry.copy(
+                    userId = targetUid,
+                    displayName = safeName,
+                    handle = safeHandle,
+                    bio = safeBio,
+                    photoUrl = safePhoto,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "directory")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeContact(contactUid: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            db.collection("users").document(uid).collection("contacts").document(contactUid)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$uid/contacts/$contactUid")
+            Result.failure(e)
+        }
     }
 
     // ---- Chats & Per-User Prefs ----

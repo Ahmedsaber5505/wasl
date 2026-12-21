@@ -7,7 +7,9 @@ import {
   setPresence,
   observeProfile,
   updateProfile,
-  observeDirectory,
+  observeContacts,
+  lookupAndAddContact,
+  removeContact,
   observeChats,
   observeChatPrefs,
   toggleChatPref,
@@ -1235,6 +1237,71 @@ function openDisappearModal() {
 // ---- New Chat / Group Modal ----
 function openNewChatModal() {
   const peers = state.directory.filter((u) => u.userId !== state.me?.userId);
+  const addInput = el('input', {
+    type: 'text',
+    className: 'field-input',
+    placeholder: 'أدخل @المعرّف أو رمز الدعوة…',
+  });
+  const addBtn = el('button', {
+    type: 'button',
+    className: 'btn-primary btn-sm',
+    text: 'إضافة',
+  });
+  const addHint = el('div', {
+    className: 'media-sub',
+    text: 'لا تظهر قائمة المشتركين لأحد حفاظاً على الخصوصية. أضف فقط من تملك معرّفه أو رمز دعوته.',
+  });
+
+  const handleAddContact = async () => {
+    const q = addInput.value.trim();
+    if (!q) {
+      showToast('أدخل @المعرّف أو رمز الدعوة أولاً.');
+      return;
+    }
+    addBtn.disabled = true;
+    addBtn.textContent = '…';
+    try {
+      const added = await lookupAndAddContact(state.me.userId, q);
+      addInput.value = '';
+      if (!state.directoryMap.has(added.userId)) {
+        state.directory = [...state.directory, added].sort((a, b) =>
+          (a.displayName || '').localeCompare(b.displayName || '', 'ar')
+        );
+        state.directoryMap.set(added.userId, added);
+      }
+      showToast(`تمت إضافة ${added.displayName} إلى جهات اتصالك الخاصة.`);
+      openNewChatModal();
+    } catch (err) {
+      console.error('Add contact error:', err);
+      showToast(err?.message || 'تعذّر العثور على المستخدم.');
+    } finally {
+      addBtn.disabled = false;
+      addBtn.textContent = 'إضافة';
+    }
+  };
+
+  addBtn.addEventListener('click', handleAddContact);
+  addInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddContact();
+    }
+  });
+
+  const addRow = el(
+    'div',
+    {
+      style: 'display:flex; gap:8px; align-items:center;',
+    },
+    [
+      (() => {
+        addInput.style.flex = '1';
+        return addInput;
+      })(),
+      addBtn,
+    ]
+  );
+
   const groupTitleInput = el('input', {
     type: 'text',
     className: 'field-input',
@@ -1244,7 +1311,12 @@ function openNewChatModal() {
 
   const peerList = el('div', { className: 'directory-list' });
   if (peers.length === 0) {
-    peerList.appendChild(el('div', { className: 'empty-state', text: 'لا يوجد مشتركون آخرون بعد.' }));
+    peerList.appendChild(
+      el('div', {
+        className: 'empty-state',
+        text: 'قائمة جهات اتصالك الخاصة فارغة حالياً. أضف أصدقاءك بالأعلى باستخدام @المعرّف أو رمز الدعوة.',
+      })
+    );
   } else {
     for (const peer of peers) {
       const av = el('div', { className: 'avatar avatar-sm' });
@@ -1269,6 +1341,27 @@ function openNewChatModal() {
           }
         },
       });
+      const removeBtn = el('button', {
+        type: 'button',
+        className: 'btn-outline btn-sm',
+        title: 'حذف من جهات الاتصال',
+        text: '🗑️',
+        onClick: async () => {
+          if (!confirm(`هل تريد حذف ${peer.displayName || 'هذا المستخدم'} من جهات اتصالك الخاصة؟`)) {
+            return;
+          }
+          try {
+            await removeContact(state.me.userId, peer.userId);
+            state.directory = state.directory.filter((d) => d.userId !== peer.userId);
+            state.directoryMap.delete(peer.userId);
+            showToast('تمت الإزالة من جهات اتصالك الخاصة.');
+            openNewChatModal();
+          } catch (err) {
+            console.error('Remove contact error:', err);
+            showToast('تعذّر حذف جهة الاتصال.');
+          }
+        },
+      });
       peerList.appendChild(
         el('div', { className: 'dir-row' }, [
           checkbox,
@@ -1278,6 +1371,7 @@ function openNewChatModal() {
             el('div', { className: 'dir-handle', text: peer.handle || '' }),
           ]),
           startDmBtn,
+          removeBtn,
         ])
       );
     }
@@ -1306,7 +1400,17 @@ function openNewChatModal() {
 
   openModal(
     'محادثة أو مجموعة جديدة',
-    el('div', { className: 'modal-form' }, [groupTitleInput, createGrpBtn, el('hr', { className: 'modal-hr' }), peerList])
+    el('div', { className: 'modal-form' }, [
+      el('label', { className: 'field-label', text: 'إضافة جهة اتصال خاصة' }),
+      addRow,
+      addHint,
+      el('hr', { className: 'modal-hr' }),
+      el('label', { className: 'field-label', text: 'جهات اتصالي الخاصة' }),
+      peerList,
+      el('hr', { className: 'modal-hr' }),
+      groupTitleInput,
+      createGrpBtn,
+    ])
   );
 }
 
@@ -1404,6 +1508,62 @@ function openSettingsModal() {
     },
   });
 
+  const copyText = async (value, label) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      showToast(`تم نسخ ${label}.`);
+    } catch {
+      showToast(`تعذّر النسخ التلقائي. القيمة: ${value}`);
+    }
+  };
+
+  const myHandle = state.me?.handle || '';
+  const myUid = state.me?.userId || '';
+
+  const shareSection = el('div', { style: 'display:flex; flex-direction:column; gap:8px;' }, [
+    el('label', { className: 'field-label', text: 'إضافتك عبر جهات الاتصال الخاصة' }),
+    el('div', {
+      className: 'media-sub',
+      text: 'لا يظهر حسابك في قائمة عامة. شارك معرّفك أو رمز دعوتك فقط مع من تريد مراسلته.',
+    }),
+    myHandle
+      ? el('div', { style: 'display:flex; gap:8px; align-items:center;' }, [
+          el('input', {
+            type: 'text',
+            className: 'field-input',
+            value: myHandle,
+            readonly: 'readonly',
+            dir: 'ltr',
+            style: 'flex:1;',
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn-outline btn-sm',
+            text: 'نسخ المعرّف',
+            onClick: () => copyText(myHandle, 'المعرّف'),
+          }),
+        ])
+      : null,
+    myUid
+      ? el('div', { style: 'display:flex; gap:8px; align-items:center;' }, [
+          el('input', {
+            type: 'text',
+            className: 'field-input',
+            value: myUid,
+            readonly: 'readonly',
+            dir: 'ltr',
+            style: 'flex:1;',
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn-outline btn-sm',
+            text: 'نسخ رمز الدعوة',
+            onClick: () => copyText(myUid, 'رمز الدعوة'),
+          }),
+        ])
+      : null,
+  ]);
+
   openModal(
     'الإعدادات والملف الشخصي',
     el('div', { className: 'modal-form' }, [
@@ -1412,6 +1572,8 @@ function openSettingsModal() {
       el('label', { className: 'field-label', text: 'النبذة' }),
       bioInput,
       saveBtn,
+      el('hr', { className: 'modal-hr' }),
+      shareSection,
       el('hr', { className: 'modal-hr' }),
       el('label', { className: 'field-label', text: 'خلفية المحادثة' }),
       wpRow,
@@ -1496,6 +1658,8 @@ function cleanupSession() {
   state.chatsSeeded = false;
   state.lastSeenChatUpdated.clear();
   state.activeChatId = null;
+  state.directory = [];
+  state.directoryMap = new Map();
   state.chats = [];
   state.activeMessages = [];
   state.statuses = [];
@@ -1536,12 +1700,18 @@ async function startUserSession(user) {
   );
 
   state.unsubs.push(
-    observeDirectory((dir) => {
-      state.directory = dir;
-      state.directoryMap = new Map(dir.map((d) => [d.userId, d]));
-      renderChatsList();
-      updateActiveChatHeader();
-    })
+    observeContacts(
+      user.uid,
+      (contacts) => {
+        state.directory = contacts;
+        state.directoryMap = new Map(contacts.map((d) => [d.userId, d]));
+        renderChatsList();
+        updateActiveChatHeader();
+      },
+      (err) => {
+        console.error('Contacts listener error:', err);
+      }
+    )
   );
 
   state.unsubs.push(

@@ -152,6 +152,35 @@ function deriveHandle(user) {
   return `@${base}`.slice(0, 38);
 }
 
+export function normalizeHandleKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+}
+
+async function claimHandleSafely(uid, rawHandle) {
+  const key = normalizeHandleKey(rawHandle);
+  if (!uid || key.length < 2 || key.length > 40) return;
+  const displayHandle = clampStr(rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`, 40, `@${key}`);
+  const ref = doc(db, 'handles', key);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        userId: uid,
+        handle: displayHandle,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Handle may already be claimed by another subscriber; never block sign-in/profile update.
+  }
+}
+
 export function buildDirectChatId(uidA, uidB) {
   const sorted = [uidA, uidB].sort();
   return `dm_${sorted[0]}_${sorted[1]}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
@@ -238,6 +267,7 @@ export async function ensureUserInitialized(user) {
       updatedAt: serverTimestamp(),
     });
   }
+  await claimHandleSafely(uid, clampStr(profileData.handle, 40, handle));
 }
 
 export async function setPresence(uid, online) {
@@ -281,12 +311,14 @@ export async function updateProfile(uid, updates) {
     bio,
     updatedAt: serverTimestamp(),
   });
+  if (typeof updates.handle === 'string' && updates.handle.trim()) {
+    await claimHandleSafely(uid, updates.handle.trim());
+  }
 }
 
-export function observeDirectory(onData, onError) {
-  const q = query(collection(db, 'directory'), where('discoverable', '==', true));
+export function observeContacts(uid, onData, onError) {
   return onSnapshot(
-    q,
+    collection(db, 'users', uid, 'contacts'),
     (snap) => {
       const items = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
@@ -295,6 +327,90 @@ export function observeDirectory(onData, onError) {
     },
     (err) => onError?.(err)
   );
+}
+
+export async function lookupAndAddContact(meUid, rawQuery) {
+  const cleaned = String(rawQuery || '').trim();
+  if (!cleaned) {
+    throw new Error('أدخل اسم المستخدم (@handle) أو رمز الدعوة.');
+  }
+  const withoutAt = cleaned.replace(/^@+/, '');
+  const handleKey = normalizeHandleKey(cleaned);
+  let targetProfile = null;
+  let targetUid = '';
+
+  if (handleKey.length >= 2 && handleKey.length <= 40) {
+    try {
+      const hSnap = await getDoc(doc(db, 'handles', handleKey));
+      if (hSnap.exists()) {
+        const uidCandidate = String(hSnap.data()?.userId || '').trim();
+        if (uidCandidate) targetUid = uidCandidate;
+      }
+    } catch {
+      // Fallback to direct UID lookup below
+    }
+  }
+
+  if (targetUid) {
+    if (targetUid === meUid) {
+      throw new Error('لا يمكنك إضافة حسابك الشخصي كجهة اتصال.');
+    }
+    const dirSnap = await getDoc(doc(db, 'directory', targetUid));
+    if (dirSnap.exists()) {
+      targetProfile = dirSnap.data();
+    }
+  }
+
+  if (!targetProfile && /^[a-zA-Z0-9_-]{1,128}$/.test(withoutAt)) {
+    if (withoutAt === meUid) {
+      throw new Error('لا يمكنك إضافة حسابك الشخصي كجهة اتصال.');
+    }
+    try {
+      const directSnap = await getDoc(doc(db, 'directory', withoutAt));
+      if (directSnap.exists()) {
+        targetUid = withoutAt;
+        targetProfile = directSnap.data();
+      }
+    } catch {
+      // Not found or not discoverable
+    }
+  }
+
+  if (!targetProfile || !targetUid) {
+    throw new Error('لم يتم العثور على هذا المستخدم. تأكد من صحة @المعرّف أو رمز الدعوة.');
+  }
+
+  const contactRef = doc(db, 'users', meUid, 'contacts', targetUid);
+  const existingSnap = await getDoc(contactRef);
+  const displayName = clampStr(targetProfile.displayName, 60, 'مستخدم وصل');
+  const handle = clampStr(targetProfile.handle, 40, `@${normalizeHandleKey(targetUid) || 'wasl'}`);
+  const bio = clampStr(targetProfile.bio, 180, '');
+  const photoUrl = clampStr(targetProfile.photoUrl, 500, '');
+
+  if (existingSnap.exists()) {
+    await updateDoc(contactRef, { displayName, handle, bio, photoUrl });
+  } else {
+    await setDoc(contactRef, {
+      userId: targetUid,
+      displayName,
+      handle,
+      bio,
+      photoUrl,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  return {
+    userId: targetUid,
+    displayName,
+    handle,
+    bio,
+    photoUrl,
+  };
+}
+
+export async function removeContact(meUid, contactUid) {
+  await deleteDoc(doc(db, 'users', meUid, 'contacts', contactUid));
 }
 
 export function observeChats(uid, onData, onError) {

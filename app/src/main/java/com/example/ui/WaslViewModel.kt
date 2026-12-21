@@ -99,6 +99,9 @@ class WaslViewModel(
     private val _downloadingVoiceIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadingVoiceIds: StateFlow<Set<String>> = _downloadingVoiceIds.asStateFlow()
 
+    private val _isAddingContact = MutableStateFlow(false)
+    val isAddingContact: StateFlow<Boolean> = _isAddingContact.asStateFlow()
+
     val themeMode: StateFlow<ThemeMode> = preferences.themeMode.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -124,10 +127,10 @@ class WaslViewModel(
         .asUiState("profile")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
-    private val directoryFlow: Flow<List<DirectoryEntry>> = repository.observeDirectory()
+    private val directoryFlow: Flow<List<DirectoryEntry>> = repository.observeContacts(currentUserId)
 
     val directoryState: StateFlow<UiState<List<DirectoryEntry>>> = directoryFlow
-        .asUiState("directory")
+        .asUiState("contacts")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
     val chatsState: StateFlow<UiState<List<ChatListItem>>> = combine(
@@ -189,7 +192,6 @@ class WaslViewModel(
         viewModelScope.launch {
             WaslNotificationHelper.ensureChannels(appContext)
             chatsState
-                .catch { /* stream errors handled in chatsState */ }
                 .collect { state ->
                     if (state !is UiState.Success) return@collect
                     val items = state.data
@@ -661,6 +663,38 @@ class WaslViewModel(
 
     fun setNotificationSoundEnabled(enabled: Boolean) {
         viewModelScope.launch { preferences.setNotificationSoundEnabled(enabled) }
+    }
+
+    fun addContactByQuery(rawQuery: String, onAdded: (DirectoryEntry) -> Unit = {}) {
+        if (_isAddingContact.value) return
+        viewModelScope.launch {
+            _isAddingContact.value = true
+            try {
+                repository.lookupAndAddContact(rawQuery)
+                    .onSuccess { entry ->
+                        _events.tryEmit("تمت إضافة ${entry.displayName} إلى جهات اتصالك الخاصة")
+                        onAdded(entry)
+                    }
+                    .onFailure { error ->
+                        val msg = if (error is IllegalArgumentException) {
+                            error.message ?: "لم يتم العثور على المستخدم."
+                        } else {
+                            friendlyErrorMessage(error)
+                        }
+                        _events.tryEmit(msg)
+                    }
+            } finally {
+                _isAddingContact.value = false
+            }
+        }
+    }
+
+    fun removeContact(contactUid: String) {
+        viewModelScope.launch {
+            repository.removeContact(contactUid)
+                .onSuccess { _events.tryEmit("تمت إزالة جهة الاتصال من قائمتك الخاصة") }
+                .onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+        }
     }
 
     fun testNotificationSound() {

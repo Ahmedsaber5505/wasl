@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.MarkChatRead
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
@@ -108,6 +109,9 @@ fun ChatsListScreen(
     onToggleArchive: (ChatListItem) -> Unit,
     onToggleUnread: (ChatListItem) -> Unit,
     onDeleteChat: (ChatListItem) -> Unit,
+    isAddingContact: Boolean = false,
+    onAddContact: (String, () -> Unit) -> Unit = { _, _ -> },
+    onRemoveContact: (String) -> Unit = {},
 ) {
     var searchExpanded by remember { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
@@ -313,6 +317,7 @@ fun ChatsListScreen(
     if (showNewChatSheet) {
         NewChatSheet(
             directoryState = directoryState,
+            isAddingContact = isAddingContact,
             onDismiss = { showNewChatSheet = false },
             onSelectPeer = { peer ->
                 showNewChatSheet = false
@@ -322,6 +327,8 @@ fun ChatsListScreen(
                 showNewChatSheet = false
                 showNewGroupSheet = true
             },
+            onAddContact = onAddContact,
+            onRemoveContact = onRemoveContact,
         )
     }
 
@@ -589,10 +596,15 @@ private fun EmptyChatsView(
 @Composable
 private fun NewChatSheet(
     directoryState: UiState<List<DirectoryEntry>>,
+    isAddingContact: Boolean,
     onDismiss: () -> Unit,
     onSelectPeer: (DirectoryEntry) -> Unit,
     onOpenNewGroup: () -> Unit,
+    onAddContact: (String, () -> Unit) -> Unit,
+    onRemoveContact: (String) -> Unit,
 ) {
+    var contactInput by remember { mutableStateOf("") }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -618,9 +630,57 @@ private fun NewChatSheet(
                 Spacer(Modifier.width(8.dp))
                 Text("إنشاء مجموعة ذكية جديدة")
             }
+
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "المتصلون على وصل",
+                text = "إضافة جهة اتصال خاصة",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = contactInput,
+                    onValueChange = { contactInput = it.take(128) },
+                    placeholder = { Text("المعرّف @handle أو رمز الدعوة") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("add_contact_input"),
+                )
+                Button(
+                    onClick = {
+                        val query = contactInput.trim()
+                        if (query.isNotEmpty()) {
+                            onAddContact(query) { contactInput = "" }
+                        }
+                    },
+                    enabled = !isAddingContact && contactInput.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(54.dp)
+                        .testTag("add_contact_button"),
+                ) {
+                    if (isAddingContact) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(Icons.Filled.PersonAdd, contentDescription = "إضافة جهة اتصال")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "جهات اتصالي الخاصة",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -643,7 +703,7 @@ private fun NewChatSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "لا يوجد مستخدمون آخرون في الدليل بعد. يمكنك إنشاء مجموعة أو استخدام مساحة «ملاحظاتي المحفوظة» لتجربة كافة المزايا فوراً.",
+                                text = "لحماية خصوصيتك، لا تظهر حسابات المشتركين الآخرين هنا تلقائياً.\nاطلب من صديقك معرّفه (@handle) أو رمز دعوته من «الإعدادات» وأضفه بالأعلى لتبدأ المراسلة.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
@@ -653,7 +713,7 @@ private fun NewChatSheet(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(260.dp),
+                                .height(240.dp),
                         ) {
                             items(directoryState.data, key = { it.userId }) { entry ->
                                 Surface(
@@ -672,7 +732,7 @@ private fun NewChatSheet(
                                             showOnline = entry.online,
                                         )
                                         Spacer(Modifier.width(12.dp))
-                                        Column {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(entry.displayName, style = MaterialTheme.typography.titleSmall)
                                             Text(
                                                 text = "@${entry.handle} • ${entry.bio}",
@@ -680,6 +740,16 @@ private fun NewChatSheet(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveContact(entry.userId) },
+                                            modifier = Modifier.testTag("remove_contact_${entry.userId}"),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.DeleteOutline,
+                                                contentDescription = "إزالة جهة الاتصال",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                     }

@@ -119,7 +119,7 @@ test("User profile rejects future timestamps and ghost fields", async () => {
   );
 });
 
-test("Directory allows owner write and discoverable query only", async () => {
+test("Directory blocks listing while allowing owner write, exact get, handles lookup, and private contacts", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(8000);
@@ -137,16 +137,61 @@ test("Directory allows owner write and discoverable query only", async () => {
     })
   );
 
-  await assertSucceeds(
+  // Listing all users in directory is strictly denied (even with discoverable == true)
+  await assertFails(
     bobDb.collection("directory").where("discoverable", "==", true).get()
   );
-  // Unfiltered directory query rejected
   await assertFails(bobDb.collection("directory").get());
+
+  // Exact single-user get by known UID succeeds
+  await assertSucceeds(bobDb.collection("directory").doc(ALICE_UID).get());
+
   // Bob cannot overwrite Alice's directory entry
   await assertFails(
     bobDb.collection("directory").doc(ALICE_UID).update({
       displayName: "Spoof",
       updatedAt: pastDate(1000),
+    })
+  );
+
+  // Exact handle claim lookup works, but listing handles is denied
+  await assertSucceeds(
+    aliceDb.collection("handles").doc("sara_wasl").set({
+      userId: ALICE_UID,
+      handle: "sara_wasl",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("handles").doc("sara_wasl").get());
+  await assertFails(bobDb.collection("handles").get());
+  await assertFails(
+    bobDb.collection("handles").doc("sara_wasl").update({
+      userId: ALICE_UID,
+      handle: "hijack",
+      createdAt: ts,
+    })
+  );
+
+  // Private contacts are strictly owner-only
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("contacts").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "سارة أحمد",
+      handle: "sara_wasl",
+      bio: "مرحباً في وصل",
+      photoUrl: "",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("contacts").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("contacts").get());
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).collection("contacts").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Self",
+      handle: "bob_1",
+      bio: "",
+      createdAt: ts,
     })
   );
 });

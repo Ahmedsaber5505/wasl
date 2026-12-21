@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -46,7 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.data.ThemeMode
 import com.example.data.UiState
@@ -75,7 +78,10 @@ fun SettingsScreen(
         defaultDisappearHours: Long,
     ) -> Unit,
     onSignOut: () -> Unit,
+    currentUserId: String = "",
+    onShowMessage: (String) -> Unit = {},
 ) {
+    val clipboard = LocalClipboardManager.current
     val profile = (profileState as? UiState.Success)?.data
     val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName
     val bio = profile?.bio?.takeIf { it.isNotBlank() } ?: "متاح على تطبيق وصل"
@@ -149,6 +155,61 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("edit_profile_button"),
                     ) {
                         Icon(Icons.Filled.Edit, contentDescription = "تعديل الملف الشخصي")
+                    }
+                }
+            }
+
+            // Private Share Card (Handle & Invite Code)
+            if (currentUserId.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("إضافتك عبر جهات الاتصال الخاصة", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "حسابك غير ظاهر للمشتركين الغرباء. شارك معرّفك أو رمز دعوتك فقط مع الأشخاص الذين تريد مراسلتهم.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString("@$handle"))
+                                    onShowMessage("تم نسخ المعرّف @$handle")
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("copy_handle_button"),
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("نسخ @$handle", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(currentUserId))
+                                    onShowMessage("تم نسخ رمز الدعوة الخاص بك")
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("copy_invite_code_button"),
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("نسخ الرمز", maxLines = 1)
+                            }
+                        }
                     }
                 }
             }

@@ -198,6 +198,7 @@ private fun WaslAuthenticatedShell(
     val downloadingPdfIds by viewModel.downloadingPdfIds.collectAsStateWithLifecycle()
     val isUploadingVoice by viewModel.isUploadingVoice.collectAsStateWithLifecycle()
     val downloadingVoiceIds by viewModel.downloadingVoiceIds.collectAsStateWithLifecycle()
+    val isAddingContact by viewModel.isAddingContact.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -431,6 +432,11 @@ private fun WaslAuthenticatedShell(
                                         onToggleArchive = viewModel::toggleChatArchive,
                                         onToggleUnread = viewModel::toggleChatUnread,
                                         onDeleteChat = { item -> viewModel.deleteChat(item.chat.id) },
+                                        isAddingContact = isAddingContact,
+                                        onAddContact = { query, onDone ->
+                                            viewModel.addContactByQuery(query) { onDone() }
+                                        },
+                                        onRemoveContact = viewModel::removeContact,
                                     )
                                 }
                                 WaslTab.STATUSES -> {
@@ -474,6 +480,8 @@ private fun WaslAuthenticatedShell(
                                         onSignOut = {
                                             performSignOut(credentialManager, scope, onSignedOut)
                                         },
+                                        currentUserId = firebaseUser.uid,
+                                        onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                                     )
                                 }
                             }

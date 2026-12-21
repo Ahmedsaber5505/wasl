@@ -299,7 +299,7 @@ private fun NewCallSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "لا يوجد مستخدمون آخرون متاحون حالياً.\nسجّل دخولك على هاتف آخر بحساب Google مختلف لتجربة المكالمة الصوتية.",
+                                text = "لا توجد جهات اتصال في قائمتك الخاصة بعد.\nأضف أصدقاءك بالمعرّف (@handle) أو رمز الدعوة من تبويب «الدردشات» لبدء المكالمة الصوتية.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
