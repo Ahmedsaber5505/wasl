@@ -24,16 +24,28 @@ import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Poll
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.CapturedLocation
+import com.example.data.LocationShareHelper
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -409,3 +421,184 @@ fun CreateCardMessageSheet(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShareLocationSheet(
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var captured by remember { mutableStateOf<CapturedLocation?>(null) }
+    var noteText by remember { mutableStateOf("") }
+    var isLocating by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val triggerFetch: () -> Unit = {
+        isLocating = true
+        errorMessage = null
+        scope.launch {
+            LocationShareHelper.fetchCurrentLocation(context)
+                .onSuccess { loc ->
+                    captured = loc
+                    if (noteText.isBlank()) {
+                        noteText = loc.addressLabel
+                    }
+                }
+                .onFailure { err ->
+                    errorMessage = err.message ?: "تعذّر جلب موقعك الحالي."
+                }
+            isLocating = false
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            triggerFetch()
+        } else {
+            errorMessage = "يرجى السماح بصلاحية الموقع لمشاركة موقعك الحالي من الخرائط."
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.LocationOn, contentDescription = null, tint = Color(0xFF2B6CB0))
+                Spacer(Modifier.width(8.dp))
+                Text("مشاركة الموقع من الخرائط", style = MaterialTheme.typography.headlineSmall)
+            }
+
+            Button(
+                onClick = {
+                    if (LocationShareHelper.hasLocationPermission(context)) {
+                        triggerFetch()
+                    } else {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            )
+                        )
+                    }
+                },
+                enabled = !isLocating,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("fetch_gps_location_button"),
+            ) {
+                if (isLocating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("جارٍ تحديد موقعك عبر GPS…")
+                } else {
+                    Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("تحديد موقعي الحالي (GPS)")
+                }
+            }
+
+            captured?.let { loc ->
+                Surface(
+                    color = Color(0xFF2B6CB0).copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.LocationOn, contentDescription = null, tint = Color(0xFF2B6CB0))
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = loc.addressLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = loc.coordsLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            errorMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            OutlinedTextField(
+                value = noteText,
+                onValueChange = { noteText = it.take(400) },
+                label = { Text("وصف المكان أو رابط خرائط Google") },
+                placeholder = { Text("مثال: موقعي الحالي أو الصق رابط الخرائط") },
+                maxLines = 3,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("location_note_input"),
+            )
+
+            OutlinedButton(
+                onClick = {
+                    LocationShareHelper.openMapsApp(context).onFailure { err ->
+                        onShowMessage(err.message ?: "تعذّر فتح الخرائط.")
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("فتح تطبيق الخرائط")
+            }
+
+            val canSend = captured != null || noteText.isNotBlank()
+            Button(
+                onClick = {
+                    val loc = captured
+                    val payload = if (loc != null) {
+                        loc.toMessageText(noteText)
+                    } else {
+                        noteText.trim()
+                    }
+                    onSubmit(payload)
+                    onDismiss()
+                },
+                enabled = canSend && !isLocating,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("send_location_button"),
+            ) {
+                Text("إرسال الموقع")
+            }
+        }
+    }
+}
+

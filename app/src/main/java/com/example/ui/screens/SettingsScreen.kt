@@ -17,13 +17,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -58,8 +61,11 @@ fun SettingsScreen(
     fallbackPhoto: String,
     themeMode: ThemeMode,
     wallpaperStyle: WallpaperStyle,
+    notificationSoundEnabled: Boolean = true,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetWallpaperStyle: (WallpaperStyle) -> Unit,
+    onSetNotificationSoundEnabled: (Boolean) -> Unit = {},
+    onTestNotificationSound: () -> Unit = {},
     onUpdateProfile: (
         displayName: String,
         bio: String,
@@ -244,6 +250,40 @@ fun SettingsScreen(
                                 label = { Text(label) },
                             )
                         }
+                    }
+                }
+            }
+
+            // Notifications & Sound Section
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("الإشعارات والنغمات", style = MaterialTheme.typography.titleMedium)
+                    }
+                    ToggleRow(
+                        title = "نغمة إشعارات الرسائل",
+                        subtitle = "تشغيل نغمة التنبيه والاهتزاز عند وصول رسالة جديدة",
+                        checked = notificationSoundEnabled,
+                        onCheckedChange = onSetNotificationSoundEnabled,
+                    )
+                    OutlinedButton(
+                        onClick = onTestNotificationSound,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("test_notification_sound_button"),
+                    ) {
+                        Icon(Icons.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("تجربة نغمة الإشعارات")
                     }
                 }
             }

@@ -430,7 +430,13 @@ fun IncomingCallOverlay(
     DisposableEffect(signal.callId) {
         val ringtone = try {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            RingtoneManager.getRingtone(context.applicationContext, uri)?.also { it.play() }
+            RingtoneManager.getRingtone(context.applicationContext, uri)?.apply {
+                audioAttributes = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                play()
+            }
         } catch (_: Exception) {
             null
         }

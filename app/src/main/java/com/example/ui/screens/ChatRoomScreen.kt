@@ -95,6 +95,7 @@ import com.example.data.CallType
 import com.example.data.ChatMessage
 import com.example.data.ChatThread
 import com.example.data.ChatType
+import com.example.data.LocationShareHelper
 import com.example.data.MessageType
 import com.example.data.PdfFileManager
 import com.example.data.RecordedVoiceClip
@@ -687,12 +688,10 @@ fun ChatRoomScreen(
     }
 
     if (showLocationSheet) {
-        CreateCardMessageSheet(
-            titleLabel = "مشاركة موقع أو نقطة التقاء",
-            placeholder = "مثال: مقهى الواحة - شارع الملك فهد",
-            buttonLabel = "مشاركة الموقع",
+        ShareLocationSheet(
             onDismiss = { showLocationSheet = false },
             onSubmit = { onSendMessage(MessageType.LOCATION, it, null, 0L, "", emptyList(), emptyList()) },
+            onShowMessage = onShowMessage,
         )
     }
 
@@ -960,20 +959,61 @@ private fun MessageBubble(
                             }
                         }
                         MessageType.LOCATION -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Mint400.copy(alpha = 0.22f)),
-                                    contentAlignment = Alignment.Center,
+                            val parsedLoc = LocationShareHelper.parseLocationMessage(message.text)
+                            val bubbleContext = LocalContext.current
+                            Surface(
+                                onClick = {
+                                    LocationShareHelper.openInMaps(bubbleContext, message.text)
+                                        .onFailure { /* handled safely by Maps fallback */ }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isMine) Color.Black.copy(alpha = 0.16f)
+                                else Color(0xFF2B6CB0).copy(alpha = 0.08f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("location_message_card"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(Icons.Filled.LocationOn, contentDescription = null, tint = Mint400)
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text("موقع مشترك", style = MaterialTheme.typography.labelSmall, color = metaColor)
-                                    Text(message.text, style = MaterialTheme.typography.bodyMedium, color = textColor, fontWeight = FontWeight.SemiBold)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF2B6CB0).copy(alpha = if (isMine) 0.35f else 0.18f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.LocationOn,
+                                            contentDescription = "فتح في الخرائط",
+                                            tint = if (isMine) Color.White else Color(0xFF2B6CB0),
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "موقع على الخرائط",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = metaColor,
+                                        )
+                                        Text(
+                                            text = parsedLoc.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = textColor,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = "اضغط للفتح في خرائط Google",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isMine) Gold300 else Color(0xFF2B6CB0),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
                                 }
                             }
                         }

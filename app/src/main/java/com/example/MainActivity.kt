@@ -2,7 +2,11 @@ package com.example
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -65,6 +69,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.CallType
 import com.example.data.ThemeMode
 import com.example.data.UiState
+import com.example.data.WaslNotificationHelper
 import com.example.data.WaslPreferences
 import com.example.data.WaslRepository
 import com.example.data.performSignOut
@@ -100,14 +105,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        WaslNotificationHelper.ensureChannels(applicationContext)
+        val initialChatId = intent?.getStringExtra("chat_id")
         setContent {
-            WaslAppRoot()
+            WaslAppRoot(initialChatId = initialChatId)
         }
     }
 }
 
 @Composable
-private fun WaslAppRoot() {
+private fun WaslAppRoot(initialChatId: String? = null) {
     val context = LocalContext.current
     val preferences = remember(context) { WaslPreferences(context.applicationContext) }
     val themeMode by preferences.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.LIGHT)
@@ -136,6 +143,7 @@ private fun WaslAppRoot() {
             key(user.uid) {
                 WaslAuthenticatedShell(
                     firebaseUser = user,
+                    initialChatId = initialChatId,
                     onSignedOut = { currentUser = null },
                 )
             }
@@ -146,6 +154,7 @@ private fun WaslAppRoot() {
 @Composable
 private fun WaslAuthenticatedShell(
     firebaseUser: FirebaseUser,
+    initialChatId: String? = null,
     onSignedOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -182,12 +191,42 @@ private fun WaslAuthenticatedShell(
     val showArchived by viewModel.showArchived.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val wallpaperStyle by viewModel.wallpaperStyle.collectAsStateWithLifecycle()
+    val notificationSoundEnabled by viewModel.notificationSoundEnabled.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
     val isUploadingPdf by viewModel.isUploadingPdf.collectAsStateWithLifecycle()
     val downloadingPdfIds by viewModel.downloadingPdfIds.collectAsStateWithLifecycle()
     val isUploadingVoice by viewModel.isUploadingVoice.collectAsStateWithLifecycle()
     val downloadingVoiceIds by viewModel.downloadingVoiceIds.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> WaslNotificationHelper.isAppInForeground = true
+                Lifecycle.Event.ON_PAUSE -> WaslNotificationHelper.isAppInForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* optional grant, fallback tone still plays */ }
+
+    LaunchedEffect(Unit) {
+        WaslNotificationHelper.ensureChannels(context)
+        if (!initialChatId.isNullOrBlank()) {
+            viewModel.selectChat(initialChatId)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !WaslNotificationHelper.hasNotificationPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     var currentTab by remember { mutableStateOf(WaslTab.CHATS) }
@@ -424,8 +463,11 @@ private fun WaslAuthenticatedShell(
                                         fallbackPhoto = viewModel.currentPhotoUrl,
                                         themeMode = themeMode,
                                         wallpaperStyle = wallpaperStyle,
+                                        notificationSoundEnabled = notificationSoundEnabled,
                                         onSetThemeMode = viewModel::setThemeMode,
                                         onSetWallpaperStyle = viewModel::setWallpaperStyle,
+                                        onSetNotificationSoundEnabled = viewModel::setNotificationSoundEnabled,
+                                        onTestNotificationSound = viewModel::testNotificationSound,
                                         onUpdateProfile = { name, bio, handle, lastSeen, readReceipts, disappear ->
                                             viewModel.updateProfile(name, bio, handle, lastSeen, readReceipts, disappear)
                                         },

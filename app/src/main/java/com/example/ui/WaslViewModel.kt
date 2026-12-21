@@ -25,6 +25,7 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.VoiceAudioManager
 import com.example.data.WallpaperStyle
+import com.example.data.WaslNotificationHelper
 import com.example.data.WaslPreferences
 import com.example.data.WaslRepository
 import com.example.data.friendlyErrorMessage
@@ -110,6 +111,15 @@ class WaslViewModel(
         initialValue = WallpaperStyle.ARABESQUE,
     )
 
+    val notificationSoundEnabled: StateFlow<Boolean> = preferences.notificationSoundEnabled.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = true,
+    )
+
+    private val seenChatTimestamps = mutableMapOf<String, Long>()
+    private var hasSeededChatNotifications = false
+
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile(currentUserId)
         .asUiState("profile")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
@@ -175,6 +185,46 @@ class WaslViewModel(
             repository.ensureUserInitialized(firebaseUser).onFailure { error ->
                 _events.tryEmit(friendlyErrorMessage(error))
             }
+        }
+        viewModelScope.launch {
+            WaslNotificationHelper.ensureChannels(appContext)
+            chatsState
+                .catch { /* stream errors handled in chatsState */ }
+                .collect { state ->
+                    if (state !is UiState.Success) return@collect
+                    val items = state.data
+                    if (!hasSeededChatNotifications) {
+                        items.forEach { item ->
+                            val ts = item.chat.updatedAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: 0L
+                            seenChatTimestamps[item.chat.id] = ts
+                        }
+                        hasSeededChatNotifications = true
+                        return@collect
+                    }
+
+                    items.forEach { item ->
+                        val ts = item.chat.updatedAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: 0L
+                        val previous = seenChatTimestamps[item.chat.id]
+                        seenChatTimestamps[item.chat.id] = ts
+
+                        val isNewUpdate = previous == null || ts > previous
+                        val fromOtherUser = item.chat.lastMessageSenderId.isNotBlank() &&
+                            item.chat.lastMessageSenderId != currentUserId
+                        val isMuted = item.pref.muted
+
+                        if (isNewUpdate && fromOtherUser && !isMuted) {
+                            val isSameChatOpen = _selectedChatId.value == item.chat.id
+                            WaslNotificationHelper.notifyIncomingMessage(
+                                context = appContext,
+                                chatId = item.chat.id,
+                                title = item.chat.title.ifBlank { "رسالة جديدة" },
+                                preview = item.chat.lastMessageText,
+                                soundEnabled = notificationSoundEnabled.value,
+                                isSameChatOpen = isSameChatOpen,
+                            )
+                        }
+                    }
+                }
         }
     }
 
@@ -607,6 +657,14 @@ class WaslViewModel(
 
     fun setWallpaperStyle(style: WallpaperStyle) {
         viewModelScope.launch { preferences.setWallpaperStyle(style) }
+    }
+
+    fun setNotificationSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setNotificationSoundEnabled(enabled) }
+    }
+
+    fun testNotificationSound() {
+        WaslNotificationHelper.playIncomingMessageTone(appContext)
     }
 
     private companion object {
