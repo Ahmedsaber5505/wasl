@@ -373,16 +373,28 @@ class WaslRepository(private val db: FirebaseFirestore) {
             val safePhoto = entry.photoUrl.trim().take(500)
 
             val contactRef = db.collection("users").document(uid).collection("contacts").document(targetUid)
-            contactRef.set(
-                mapOf(
-                    "userId" to targetUid,
-                    "displayName" to safeName,
-                    "handle" to safeHandle,
-                    "bio" to safeBio,
-                    "photoUrl" to safePhoto,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            val existingContact = contactRef.get().await()
+            if (existingContact.exists()) {
+                contactRef.update(
+                    mapOf(
+                        "displayName" to safeName,
+                        "handle" to safeHandle,
+                        "bio" to safeBio,
+                        "photoUrl" to safePhoto,
+                    )
+                ).await()
+            } else {
+                contactRef.set(
+                    mapOf(
+                        "userId" to targetUid,
+                        "displayName" to safeName,
+                        "handle" to safeHandle,
+                        "bio" to safeBio,
+                        "photoUrl" to safePhoto,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
 
             Result.success(
                 entry.copy(
@@ -414,6 +426,19 @@ class WaslRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "users/$uid/contacts/$contactUid")
             Result.failure(e)
+        }
+    }
+
+    suspend fun getDirectoryEntry(userId: String): DirectoryEntry? {
+        if (userId.isBlank()) return null
+        return try {
+            val snap = db.collection("directory").document(userId).get().await()
+            if (!snap.exists()) return null
+            snap.toObject(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 

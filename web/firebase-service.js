@@ -413,6 +413,17 @@ export async function removeContact(meUid, contactUid) {
   await deleteDoc(doc(db, 'users', meUid, 'contacts', contactUid));
 }
 
+export async function getDirectoryEntry(uid) {
+  if (!uid || !db) return null;
+  try {
+    const snap = await getDoc(doc(db, 'directory', uid));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...snap.data() };
+  } catch {
+    return null;
+  }
+}
+
 export function observeChats(uid, onData, onError) {
   const q = query(collection(db, 'chats'), where('memberUids', 'array-contains', uid));
   return onSnapshot(

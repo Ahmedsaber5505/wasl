@@ -102,6 +102,9 @@ class WaslViewModel(
     private val _isAddingContact = MutableStateFlow(false)
     val isAddingContact: StateFlow<Boolean> = _isAddingContact.asStateFlow()
 
+    private val _chatPeerCache = MutableStateFlow<Map<String, DirectoryEntry>>(emptyMap())
+    private val requestedPeerUids: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     val themeMode: StateFlow<ThemeMode> = preferences.themeMode.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -137,14 +140,15 @@ class WaslViewModel(
         repository.observeChats(currentUserId),
         repository.observeChatPrefs(currentUserId),
         directoryState,
-    ) { chats, prefs, dirUi ->
+        _chatPeerCache,
+    ) { chats, prefs, dirUi, peerCache ->
         val directoryById = (dirUi as? UiState.Success)?.data
             ?.associateBy { it.userId }
             .orEmpty()
         chats.map { chat ->
             val resolvedChat = if (chat.chatType == com.example.data.ChatType.DIRECT.name) {
                 val peerUid = chat.memberUids.firstOrNull { it != currentUserId }
-                val peer = peerUid?.let { directoryById[it] }
+                val peer = peerUid?.let { directoryById[it] ?: peerCache[it] }
                 if (peer != null) {
                     chat.copy(
                         title = peer.displayName.ifBlank { chat.title },
@@ -152,7 +156,18 @@ class WaslViewModel(
                         peerPhotoUrl = peer.photoUrl.ifBlank { chat.peerPhotoUrl },
                     )
                 } else {
-                    chat
+                    if (!peerUid.isNullOrBlank()) {
+                        ensureChatPeerLoaded(peerUid)
+                    }
+                    if (chat.createdBy.isNotBlank() && chat.createdBy != currentUserId) {
+                        chat.copy(
+                            title = "مستخدم وصل",
+                            peerName = "مستخدم وصل",
+                            peerPhotoUrl = "",
+                        )
+                    } else {
+                        chat
+                    }
                 }
             } else {
                 chat
@@ -164,6 +179,16 @@ class WaslViewModel(
         )
     }.asUiState("chats")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    private fun ensureChatPeerLoaded(peerUid: String) {
+        if (!requestedPeerUids.add(peerUid)) return
+        viewModelScope.launch {
+            val entry = repository.getDirectoryEntry(peerUid)
+            if (entry != null) {
+                _chatPeerCache.value = _chatPeerCache.value + (peerUid to entry)
+            }
+        }
+    }
 
     val statusesState: StateFlow<UiState<List<StatusPost>>> = repository.observeStatuses()
         .asUiState("statuses")

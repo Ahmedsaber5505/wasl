@@ -10,6 +10,7 @@ import {
   observeContacts,
   lookupAndAddContact,
   removeContact,
+  getDirectoryEntry,
   observeChats,
   observeChatPrefs,
   toggleChatPref,
@@ -57,6 +58,8 @@ const state = {
   me: null,
   directory: [],
   directoryMap: new Map(),
+  chatPeersMap: new Map(),
+  requestedPeerUids: new Set(),
   chats: [],
   chatPrefs: {},
   statuses: [],
@@ -256,14 +259,30 @@ function requestDesktopNotificationPermission() {
 }
 
 // ---- Peer resolution (matches Android WaslViewModel) ----
+function ensureChatPeerLoaded(peerUid) {
+  if (!peerUid || state.directoryMap.has(peerUid) || state.chatPeersMap.has(peerUid)) return;
+  if (state.requestedPeerUids.has(peerUid)) return;
+  state.requestedPeerUids.add(peerUid);
+  getDirectoryEntry(peerUid).then((entry) => {
+    if (!entry) return;
+    state.chatPeersMap.set(peerUid, entry);
+    renderChatsList();
+    updateActiveChatHeader();
+  });
+}
+
 function resolveChatDisplay(chat) {
   if (!chat) return { title: 'محادثة', photoUrl: '', peerUid: null, peerOnline: false };
   if (chat.chatType === 'DIRECT' && state.me) {
     const peerUid = (chat.memberUids || []).find((uid) => uid !== state.me.userId) || null;
-    const peer = peerUid ? state.directoryMap.get(peerUid) : null;
+    const peer = peerUid ? state.directoryMap.get(peerUid) || state.chatPeersMap.get(peerUid) : null;
+    if (!peer && peerUid) {
+      ensureChatPeerLoaded(peerUid);
+    }
+    const createdByOther = chat.createdBy && chat.createdBy !== state.me.userId;
     return {
-      title: peer?.displayName || chat.peerName || chat.title || 'محادثة',
-      photoUrl: peer?.photoUrl || chat.peerPhotoUrl || '',
+      title: peer?.displayName || (createdByOther ? 'مستخدم وصل' : chat.peerName || chat.title || 'محادثة'),
+      photoUrl: peer?.photoUrl || (createdByOther ? '' : chat.peerPhotoUrl || ''),
       peerUid,
       peerOnline: !!peer?.online,
       peer,
@@ -1660,6 +1679,8 @@ function cleanupSession() {
   state.activeChatId = null;
   state.directory = [];
   state.directoryMap = new Map();
+  state.chatPeersMap = new Map();
+  state.requestedPeerUids = new Set();
   state.chats = [];
   state.activeMessages = [];
   state.statuses = [];
