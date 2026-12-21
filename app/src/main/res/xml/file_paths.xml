@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="wasl_pdfs" path="wasl_pdfs/" />
     <cache-path name="wasl_audio" path="wasl_audio/" />
+    <cache-path name="wasl_media" path="wasl_media/" />
 </paths>

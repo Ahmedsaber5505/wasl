@@ -228,39 +228,81 @@ class WaslRepository(private val db: FirebaseFirestore) {
         showLastSeen: Boolean,
         showReadReceipts: Boolean,
         defaultDisappearHours: Long,
+        photoUrl: String? = null,
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not authenticated"))
         val safeName = displayName.trim().take(60).ifEmpty { "مستخدم وصل" }
         val safeBio = bio.trim().take(180)
-        val safeHandle = handle.trim().lowercase().replace(Regex("[^a-z0-9_]+"), "_").take(40).let {
-            if (it.length < 2) "wasl_${abs(uid.hashCode()) % 9999}" else it
+        val safeHandle = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_\\-]+"), "_").trim('_').take(40)
+        if (safeHandle.length < 2) {
+            return Result.failure(IllegalArgumentException("المعرّف يجب أن يتكون من حرفين إنجليزيين أو رقمين على الأقل."))
         }
         val safeDisappear = if (defaultDisappearHours in listOf(0L, 24L, 168L)) defaultDisappearHours else 0L
+        val safePhotoUrl = photoUrl?.trim()?.take(60_000)
 
         val userRef = db.collection("users").document(uid)
         val dirRef = db.collection("directory").document(uid)
         return try {
-            userRef.update(
-                mapOf(
-                    "displayName" to safeName,
-                    "bio" to safeBio,
-                    "handle" to safeHandle,
-                    "showLastSeen" to showLastSeen,
-                    "showReadReceipts" to showReadReceipts,
-                    "defaultDisappearHours" to safeDisappear,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-            dirRef.update(
-                mapOf(
-                    "displayName" to safeName,
-                    "bio" to safeBio,
-                    "handle" to safeHandle,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-            claimHandleSafely(uid, safeHandle)
+            val currentSnap = userRef.get().await()
+            val oldHandleKey = normalizeHandleKey(currentSnap.getString("handle").orEmpty())
+
+            // Verify handle availability if changed
+            val handleRef = db.collection("handles").document(safeHandle)
+            if (safeHandle != oldHandleKey) {
+                val targetHandleSnap = handleRef.get().await()
+                if (targetHandleSnap.exists() && targetHandleSnap.getString("userId") != uid) {
+                    return Result.failure(
+                        IllegalArgumentException("هذا المعرّف (@$safeHandle) مستخدم بالفعل، اختر معرّفاً آخر.")
+                    )
+                }
+            }
+
+            val userUpdates = mutableMapOf<String, Any>(
+                "displayName" to safeName,
+                "bio" to safeBio,
+                "handle" to safeHandle,
+                "showLastSeen" to showLastSeen,
+                "showReadReceipts" to showReadReceipts,
+                "defaultDisappearHours" to safeDisappear,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            val dirUpdates = mutableMapOf<String, Any>(
+                "displayName" to safeName,
+                "bio" to safeBio,
+                "handle" to safeHandle,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (safePhotoUrl != null) {
+                userUpdates["photoUrl"] = safePhotoUrl
+                dirUpdates["photoUrl"] = safePhotoUrl
+            }
+
+            userRef.update(userUpdates).await()
+            dirRef.update(dirUpdates).await()
+
+            // Claim new handle and release previous handle if changed
+            val claimSnap = handleRef.get().await()
+            if (!claimSnap.exists()) {
+                handleRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "handle" to safeHandle,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            if (oldHandleKey.length >= 2 && oldHandleKey != safeHandle) {
+                try {
+                    val oldRef = db.collection("handles").document(oldHandleKey)
+                    val oldSnap = oldRef.get().await()
+                    if (oldSnap.exists() && oldSnap.getString("userId") == uid) {
+                        oldRef.delete().await()
+                    }
+                } catch (_: Exception) {
+                    // Non-fatal cleanup
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -654,6 +696,8 @@ class WaslRepository(private val db: FirebaseFirestore) {
             MessageType.LOCATION -> "موقع: $cleanText"
             MessageType.EVENT -> "موعد: $cleanText"
             MessageType.PDF -> "ملف PDF: $cleanText"
+            MessageType.IMAGE -> "📷 صورة"
+            MessageType.VIDEO -> "🎬 فيديو"
             MessageType.TEXT -> cleanText
         }.take(300)
 
@@ -930,6 +974,128 @@ class WaslRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    suspend fun sendMediaMessage(
+        context: Context,
+        chat: ChatThread,
+        senderName: String,
+        pickedMedia: PickedMedia,
+        replyTo: ChatMessage? = null,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val isVideo = pickedMedia.type == MessageType.VIDEO
+        val maxBytes = if (isVideo) MediaFileManager.MAX_VIDEO_BYTES else MediaFileManager.MAX_IMAGE_BYTES
+        if (pickedMedia.sizeBytes <= 0L || pickedMedia.sizeBytes > maxBytes) {
+            val msg = if (isVideo) {
+                "الحد الأقصى لحجم الفيديو هو 8 ميجابايت."
+            } else {
+                "الحد الأقصى لحجم الصورة هو 3.5 ميجابايت."
+            }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+
+        val msgRef = db.collection("chats").document(chat.id).collection("messages").document()
+        val chatRef = db.collection("chats").document(chat.id)
+        val safeMembers = if (uid in chat.memberUids) chat.memberUids else (chat.memberUids + uid).distinct().take(20)
+        val safeFileName = pickedMedia.fileName.take(150).ifBlank { if (isVideo) "video.mp4" else "photo.jpg" }
+        val preview = if (isVideo) "🎬 فيديو" else "📷 صورة"
+
+        val chunks = withContext(Dispatchers.Default) {
+            val bytes = pickedMedia.bytes
+            val step = MediaFileManager.CHUNK_RAW_BYTES
+            val encoded = mutableListOf<String>()
+            var offset = 0
+            while (offset < bytes.size) {
+                val end = (offset + step).coerceAtMost(bytes.size)
+                val slice = bytes.copyOfRange(offset, end)
+                encoded.add(Base64.encodeToString(slice, Base64.NO_WRAP))
+                offset = end
+            }
+            encoded
+        }
+        if (chunks.size > MediaFileManager.MAX_CHUNKS) {
+            return Result.failure(IllegalArgumentException("حجم الملف يتجاوز الحد المسموح به."))
+        }
+
+        val uploadedChunkRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        var currentOp = OperationType.CREATE
+        var currentPath = msgRef.path
+        return try {
+            chunks.forEachIndexed { idx, base64 ->
+                val chunkRef = msgRef.collection("fileChunks").document(idx.toString())
+                currentPath = chunkRef.path
+                currentOp = OperationType.CREATE
+                val chunkPayload = mapOf(
+                    "chatId" to chat.id,
+                    "messageId" to msgRef.id,
+                    "senderId" to uid,
+                    "memberUids" to safeMembers,
+                    "chunkIndex" to idx.toLong(),
+                    "dataBase64" to base64,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+                chunkRef.set(chunkPayload).await()
+                uploadedChunkRefs.add(chunkRef)
+            }
+
+            val cachedFile = withContext(Dispatchers.IO) {
+                MediaFileManager.saveToCache(context, msgRef.id, safeFileName, isVideo, pickedMedia.bytes)
+            }
+
+            val payload = mutableMapOf<String, Any>(
+                "chatId" to chat.id,
+                "senderId" to uid,
+                "senderName" to senderName.take(60).ifEmpty { "مستخدم وصل" },
+                "memberUids" to safeMembers,
+                "messageType" to pickedMedia.type.name,
+                "text" to if (isVideo) "فيديو" else "صورة",
+                "fileName" to safeFileName,
+                "fileSizeBytes" to pickedMedia.sizeBytes,
+                "fileChunkCount" to chunks.size.toLong(),
+                "localFilePath" to cachedFile.absolutePath.take(500),
+                "pinned" to false,
+                "edited" to false,
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (replyTo != null) {
+                payload["replyToId"] = replyTo.id.take(128)
+                payload["replyToSender"] = replyTo.senderName.take(60)
+                payload["replyToText"] = replyTo.text.take(200)
+            }
+
+            currentPath = msgRef.path
+            currentOp = OperationType.CREATE
+            msgRef.set(payload).await()
+
+            currentPath = chatRef.path
+            currentOp = OperationType.UPDATE
+            chatRef.update(
+                mapOf(
+                    "lastMessageText" to preview,
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            uploadedChunkRefs.forEach { ref ->
+                try { ref.delete().await() } catch (_: Exception) { }
+            }
+            handleFirestoreError(e, currentOp, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadMediaBytes(chatId: String, messageId: String, isVideo: Boolean): Result<ByteArray> =
+        downloadFileBytes(
+            chatId = chatId,
+            messageId = messageId,
+            emptyMessage = if (isVideo) "ملف الفيديو غير متاح حالياً" else "الصورة غير متاحة حالياً",
+        )
 
     suspend fun downloadFileBytes(
         chatId: String,

@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,23 +18,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -35,18 +47,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -56,12 +71,30 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.WallpaperStyle
 import com.example.ui.components.WaslAvatar
+import kotlinx.coroutines.launch
+
+private val QUICK_BIO_PRESETS = listOf(
+    "متاح على وصل",
+    "مشغول حالياً",
+    "في العمل",
+    "لا أستقبل مكالمات الآن",
+)
+
+private fun normalizeHandlePreview(raw: String): String =
+    raw.trim()
+        .removePrefix("@")
+        .lowercase()
+        .replace(Regex("[^a-z0-9_-]+"), "_")
+        .trim('_')
+        .take(40)
 
 @Composable
 fun SettingsScreen(
     profileState: UiState<UserProfile?>,
     fallbackName: String,
     fallbackPhoto: String,
+    googlePhotoUrl: String = "",
+    isSavingProfile: Boolean = false,
     themeMode: ThemeMode,
     wallpaperStyle: WallpaperStyle,
     notificationSoundEnabled: Boolean = true,
@@ -69,6 +102,9 @@ fun SettingsScreen(
     onSetWallpaperStyle: (WallpaperStyle) -> Unit,
     onSetNotificationSoundEnabled: (Boolean) -> Unit = {},
     onTestNotificationSound: () -> Unit = {},
+    onEncodeAvatar: suspend (Uri) -> Result<String> = {
+        Result.failure(IllegalStateException("اختيار الصورة غير متاح."))
+    },
     onUpdateProfile: (
         displayName: String,
         bio: String,
@@ -76,6 +112,8 @@ fun SettingsScreen(
         showLastSeen: Boolean,
         showReadReceipts: Boolean,
         defaultDisappearHours: Long,
+        photoUrl: String?,
+        onDone: () -> Unit,
     ) -> Unit,
     onSignOut: () -> Unit,
     currentUserId: String = "",
@@ -86,7 +124,7 @@ fun SettingsScreen(
     val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName
     val bio = profile?.bio?.takeIf { it.isNotBlank() } ?: "متاح على تطبيق وصل"
     val handle = profile?.handle?.takeIf { it.isNotBlank() } ?: "wasl_user"
-    val photoUrl = profile?.photoUrl?.takeIf { it.isNotBlank() } ?: fallbackPhoto
+    val photoUrl = if (profile != null) profile.photoUrl else fallbackPhoto
     val showLastSeen = profile?.showLastSeen ?: true
     val showReadReceipts = profile?.showReadReceipts ?: true
     val defaultDisappear = profile?.defaultDisappearHours ?: 0L
@@ -124,23 +162,44 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(22.dp),
                 tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable { showEditProfile = true }
+                    .testTag("profile_card"),
             ) {
                 Row(
                     modifier = Modifier.padding(18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WaslAvatar(
-                        name = displayName,
-                        photoUrl = photoUrl,
-                        size = 64.dp,
-                        hasStoryRing = true,
-                    )
+                    Box(contentAlignment = Alignment.BottomEnd) {
+                        WaslAvatar(
+                            name = displayName,
+                            photoUrl = photoUrl,
+                            size = 64.dp,
+                            hasStoryRing = true,
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.size(24.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.CameraAlt,
+                                    contentDescription = "تعديل الصورة الشخصية",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(displayName, style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "@$handle",
+                            text = "@${handle.removePrefix("@")}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -161,6 +220,7 @@ fun SettingsScreen(
 
             // Private Share Card (Handle & Invite Code)
             if (currentUserId.isNotBlank()) {
+                val cleanHandle = handle.removePrefix("@")
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(22.dp),
@@ -183,8 +243,8 @@ fun SettingsScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    clipboard.setText(AnnotatedString("@$handle"))
-                                    onShowMessage("تم نسخ المعرّف @$handle")
+                                    clipboard.setText(AnnotatedString("@$cleanHandle"))
+                                    onShowMessage("تم نسخ المعرّف @$cleanHandle")
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -193,7 +253,7 @@ fun SettingsScreen(
                             ) {
                                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("نسخ @$handle", maxLines = 1)
+                                Text("نسخ @$cleanHandle", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -232,7 +292,7 @@ fun SettingsScreen(
                         subtitle = "السماح للآخرين بمعرفة وقت تواجدك",
                         checked = showLastSeen,
                         onCheckedChange = {
-                            onUpdateProfile(displayName, bio, handle, it, showReadReceipts, defaultDisappear)
+                            onUpdateProfile(displayName, bio, handle, it, showReadReceipts, defaultDisappear, null) {}
                         },
                     )
                     ToggleRow(
@@ -240,7 +300,7 @@ fun SettingsScreen(
                         subtitle = "إظهار علامة الصح الزمردية عند القراءة",
                         checked = showReadReceipts,
                         onCheckedChange = {
-                            onUpdateProfile(displayName, bio, handle, showLastSeen, it, defaultDisappear)
+                            onUpdateProfile(displayName, bio, handle, showLastSeen, it, defaultDisappear, null) {}
                         },
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -253,7 +313,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = defaultDisappear == hours,
                                 onClick = {
-                                    onUpdateProfile(displayName, bio, handle, showLastSeen, showReadReceipts, hours)
+                                    onUpdateProfile(displayName, bio, handle, showLastSeen, showReadReceipts, hours, null) {}
                                 },
                                 label = { Text(label) },
                             )
@@ -375,11 +435,26 @@ fun SettingsScreen(
         EditProfileSheet(
             initialName = displayName,
             initialBio = bio,
-            initialHandle = handle,
-            onDismiss = { showEditProfile = false },
-            onSave = { newName, newBio, newHandle ->
-                showEditProfile = false
-                onUpdateProfile(newName, newBio, newHandle, showLastSeen, showReadReceipts, defaultDisappear)
+            initialHandle = handle.removePrefix("@"),
+            initialPhotoUrl = photoUrl,
+            googlePhotoUrl = googlePhotoUrl,
+            isSaving = isSavingProfile,
+            onEncodeAvatar = onEncodeAvatar,
+            onShowMessage = onShowMessage,
+            onDismiss = { if (!isSavingProfile) showEditProfile = false },
+            onSave = { newName, newBio, newHandle, newPhotoUrl ->
+                val photoChanged = if (newPhotoUrl != photoUrl) newPhotoUrl else null
+                onUpdateProfile(
+                    newName,
+                    newBio,
+                    newHandle,
+                    showLastSeen,
+                    showReadReceipts,
+                    defaultDisappear,
+                    photoChanged,
+                ) {
+                    showEditProfile = false
+                }
             },
         )
     }
@@ -410,53 +485,255 @@ private fun EditProfileSheet(
     initialName: String,
     initialBio: String,
     initialHandle: String,
+    initialPhotoUrl: String,
+    googlePhotoUrl: String,
+    isSaving: Boolean,
+    onEncodeAvatar: suspend (Uri) -> Result<String>,
+    onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, String, String) -> Unit,
+    onSave: (name: String, bio: String, handle: String, photoUrl: String) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
     var bio by remember { mutableStateOf(initialBio) }
     var handle by remember { mutableStateOf(initialHandle) }
+    var draftPhoto by remember { mutableStateOf(initialPhotoUrl) }
+    var isProcessingAvatar by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            isProcessingAvatar = true
+            scope.launch {
+                onEncodeAvatar(uri)
+                    .onSuccess { dataUrl -> draftPhoto = dataUrl }
+                    .onFailure { err ->
+                        onShowMessage(err.message ?: "تعذّر تجهيز الصورة الشخصية.")
+                    }
+                isProcessingAvatar = false
+            }
+        }
+    }
+
+    val normalizedHandle = remember(handle) { normalizeHandlePreview(handle) }
+    val isNameValid = name.trim().isNotEmpty()
+    val isHandleValid = normalizedHandle.length in 2..40
+    val busy = isSaving || isProcessingAvatar
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("تعديل الملف الشخصي", style = MaterialTheme.typography.headlineSmall)
+
+            // Avatar Editor Section
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.BottomEnd,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = !busy) {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
+                        .testTag("edit_avatar_preview"),
+                ) {
+                    WaslAvatar(
+                        name = name.ifBlank { "و" },
+                        photoUrl = draftPhoto,
+                        size = 88.dp,
+                        hasStoryRing = true,
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        tonalElevation = 3.dp,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isProcessingAvatar) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.CameraAlt,
+                                    contentDescription = "تغيير الصورة",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("pick_avatar_button"),
+                    ) {
+                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تغيير الصورة")
+                    }
+                    if (draftPhoto.isNotBlank()) {
+                        TextButton(
+                            onClick = { draftPhoto = "" },
+                            enabled = !busy,
+                            modifier = Modifier.testTag("remove_avatar_button"),
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("إزالة")
+                        }
+                    }
+                }
+                if (googlePhotoUrl.isNotBlank() && draftPhoto != googlePhotoUrl) {
+                    TextButton(
+                        onClick = { draftPhoto = googlePhotoUrl },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("restore_google_avatar_button"),
+                    ) {
+                        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("استعادة صورة Google")
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.take(60) },
                 label = { Text("الاسم الظاهر") },
                 singleLine = true,
+                enabled = !busy,
+                isError = !isNameValid,
+                supportingText = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(if (isNameValid) "سيظهر اسمك للأشخاص الذين تتواصل معهم" else "يرجى إدخال اسم ظاهر")
+                        Text("${name.length}/60")
+                    }
+                },
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_name_input"),
             )
+
             OutlinedTextField(
                 value = handle,
                 onValueChange = { handle = it.take(40) },
-                label = { Text("المعرّف (إنجليزي وأرقام)") },
+                label = { Text("المعرّف الخاص بك") },
+                leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
                 singleLine = true,
+                enabled = !busy,
+                isError = !isHandleValid,
+                supportingText = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            if (isHandleValid) {
+                                "سيُحفظ كـ @$normalizedHandle (أحرف إنجليزية وأرقام و _ و -)"
+                            } else {
+                                "يجب أن يتكوّن من حرفين إنجليزيين أو أرقام على الأقل"
+                            },
+                        )
+                        Text("${handle.length}/40")
+                    }
+                },
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_handle_input"),
             )
+
             OutlinedTextField(
                 value = bio,
                 onValueChange = { bio = it.take(180) },
                 label = { Text("نبذة عني") },
                 maxLines = 3,
+                enabled = !busy,
+                supportingText = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        Text("${bio.length}/180")
+                    }
+                },
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_bio_input"),
             )
-            Button(
-                onClick = { onSave(name, bio, handle) },
-                enabled = name.isNotBlank(),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp),
+
+            Text(
+                text = "اقتراحات سريعة للنبذة",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("حفظ التغييرات")
+                QUICK_BIO_PRESETS.forEach { preset ->
+                    AssistChip(
+                        onClick = { if (!busy) bio = preset },
+                        label = { Text(preset) },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = { onSave(name.trim(), bio.trim(), normalizedHandle, draftPhoto) },
+                enabled = isNameValid && isHandleValid && !busy,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("save_profile_button"),
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("جارٍ الحفظ...")
+                } else {
+                    Text("حفظ التغييرات")
+                }
             }
         }
     }

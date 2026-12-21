@@ -16,6 +16,7 @@ import com.example.data.ChatPref
 import com.example.data.ChatThread
 import com.example.data.DirectoryEntry
 import com.example.data.LiveCallSignal
+import com.example.data.MediaFileManager
 import com.example.data.MessageType
 import com.example.data.PdfFileManager
 import com.example.data.RecordedVoiceClip
@@ -101,6 +102,18 @@ class WaslViewModel(
 
     private val _isAddingContact = MutableStateFlow(false)
     val isAddingContact: StateFlow<Boolean> = _isAddingContact.asStateFlow()
+
+    private val _isUploadingMedia = MutableStateFlow(false)
+    val isUploadingMedia: StateFlow<Boolean> = _isUploadingMedia.asStateFlow()
+
+    private val _uploadingMediaLabel = MutableStateFlow("")
+    val uploadingMediaLabel: StateFlow<String> = _uploadingMediaLabel.asStateFlow()
+
+    private val _downloadingMediaIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingMediaIds: StateFlow<Set<String>> = _downloadingMediaIds.asStateFlow()
+
+    private val _isSavingProfile = MutableStateFlow(false)
+    val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
 
     private val _chatPeerCache = MutableStateFlow<Map<String, DirectoryEntry>>(emptyMap())
     private val requestedPeerUids: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -260,9 +273,18 @@ class WaslViewModel(
             ?: firebaseUser.displayName?.takeIf { it.isNotBlank() }
             ?: "مستخدم وصل"
 
+    val googlePhotoUrl: String
+        get() = firebaseUser.photoUrl?.toString().orEmpty()
+
     val currentPhotoUrl: String
-        get() = (profileState.value as? UiState.Success)?.data?.photoUrl?.takeIf { it.isNotBlank() }
-            ?: firebaseUser.photoUrl?.toString().orEmpty()
+        get() {
+            val loaded = profileState.value
+            return if (loaded is UiState.Success && loaded.data != null) {
+                loaded.data.photoUrl
+            } else {
+                firebaseUser.photoUrl?.toString().orEmpty()
+            }
+        }
 
     private fun <T> Flow<T>.asUiState(label: String): Flow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -540,6 +562,140 @@ class WaslViewModel(
         }
     }
 
+    fun sendImageMessage(
+        context: Context,
+        chat: ChatThread,
+        uri: Uri,
+        replyTo: ChatMessage? = null,
+    ) {
+        if (_isUploadingMedia.value) {
+            _events.tryEmit("جارٍ رفع صورة أو فيديو آخر حالياً، يرجى الانتظار.")
+            return
+        }
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            _uploadingMediaLabel.value = "جارٍ ضغط وإرسال الصورة…"
+            try {
+                val appContext = context.applicationContext
+                val picked = MediaFileManager.readAndCompressImageFromUri(appContext, uri)
+                    .getOrElse { error ->
+                        _events.tryEmit(error.message ?: "تعذّر قراءة الصورة.")
+                        return@launch
+                    }
+                repository.sendMediaMessage(
+                    context = appContext,
+                    chat = chat,
+                    senderName = currentDisplayName,
+                    pickedMedia = picked,
+                    replyTo = replyTo,
+                ).onFailure { error ->
+                    _events.tryEmit(friendlyErrorMessage(error))
+                }
+            } finally {
+                _isUploadingMedia.value = false
+                _uploadingMediaLabel.value = ""
+            }
+        }
+    }
+
+    fun sendVideoMessage(
+        context: Context,
+        chat: ChatThread,
+        uri: Uri,
+        replyTo: ChatMessage? = null,
+    ) {
+        if (_isUploadingMedia.value) {
+            _events.tryEmit("جارٍ رفع صورة أو فيديو آخر حالياً، يرجى الانتظار.")
+            return
+        }
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            _uploadingMediaLabel.value = "جارٍ رفع وإرسال الفيديو…"
+            try {
+                val appContext = context.applicationContext
+                val picked = MediaFileManager.readVideoFromUri(appContext, uri)
+                    .getOrElse { error ->
+                        _events.tryEmit(error.message ?: "تعذّر قراءة الفيديو.")
+                        return@launch
+                    }
+                repository.sendMediaMessage(
+                    context = appContext,
+                    chat = chat,
+                    senderName = currentDisplayName,
+                    pickedMedia = picked,
+                    replyTo = replyTo,
+                ).onSuccess {
+                    _events.tryEmit("تم إرسال الفيديو بنجاح")
+                }.onFailure { error ->
+                    _events.tryEmit(friendlyErrorMessage(error))
+                }
+            } finally {
+                _isUploadingMedia.value = false
+                _uploadingMediaLabel.value = ""
+            }
+        }
+    }
+
+    fun resolveMediaFile(
+        context: Context,
+        chatId: String,
+        message: ChatMessage,
+        silent: Boolean = false,
+        onReady: (File) -> Unit,
+    ) {
+        if (message.id in _downloadingMediaIds.value) return
+        viewModelScope.launch {
+            val appCtx = context.applicationContext
+            val cached = withContext(Dispatchers.IO) {
+                MediaFileManager.getCachedFile(appCtx, message)
+            }
+            if (cached != null) {
+                onReady(cached)
+                return@launch
+            }
+            val isVideo = message.typeEnum == MessageType.VIDEO
+            if (message.fileChunkCount <= 0L) {
+                if (!silent) _events.tryEmit("هذا الملف غير متوفر على السحابة.")
+                return@launch
+            }
+            _downloadingMediaIds.value = _downloadingMediaIds.value + message.id
+            try {
+                val bytes = repository.downloadMediaBytes(chatId, message.id, isVideo)
+                    .getOrElse { error ->
+                        if (!silent) _events.tryEmit(friendlyErrorMessage(error))
+                        return@launch
+                    }
+                val file = withContext(Dispatchers.IO) {
+                    MediaFileManager.saveToCache(appCtx, message.id, message.fileName, isVideo, bytes)
+                }
+                onReady(file)
+            } finally {
+                _downloadingMediaIds.value = _downloadingMediaIds.value - message.id
+            }
+        }
+    }
+
+    fun saveMediaToGallery(context: Context, chatId: String, message: ChatMessage) {
+        val isVideo = message.typeEnum == MessageType.VIDEO
+        resolveMediaFile(context, chatId, message) { file ->
+            viewModelScope.launch {
+                val name = message.fileName.ifBlank { if (isVideo) "wasl_video.mp4" else "wasl_photo.jpg" }
+                MediaFileManager.saveToGallery(context.applicationContext, file, name, isVideo)
+                    .onSuccess { msg -> _events.tryEmit(msg) }
+                    .onFailure { err -> _events.tryEmit(err.message ?: "تعذّر الحفظ في المعرض.") }
+            }
+        }
+    }
+
+    fun shareMedia(context: Context, chatId: String, message: ChatMessage) {
+        val isVideo = message.typeEnum == MessageType.VIDEO
+        resolveMediaFile(context, chatId, message) { file ->
+            val name = message.fileName.ifBlank { if (isVideo) "wasl_video.mp4" else "wasl_photo.jpg" }
+            MediaFileManager.shareMedia(context.applicationContext, file, name, isVideo)
+                .onFailure { err -> _events.tryEmit(err.message ?: "تعذّر مشاركة الملف.") }
+        }
+    }
+
     fun toggleReaction(chatId: String, message: ChatMessage, emoji: String) {
         viewModelScope.launch {
             repository.toggleReaction(chatId, message, emoji)
@@ -654,6 +810,9 @@ class WaslViewModel(
         }
     }
 
+    suspend fun encodeAvatarUri(context: Context, uri: Uri): Result<String> =
+        MediaFileManager.readAndCropAvatarDataUrl(context.applicationContext, uri)
+
     fun updateProfile(
         displayName: String,
         bio: String,
@@ -661,20 +820,35 @@ class WaslViewModel(
         showLastSeen: Boolean,
         showReadReceipts: Boolean,
         defaultDisappearHours: Long,
+        photoUrl: String? = null,
         onDone: () -> Unit = {},
     ) {
+        if (_isSavingProfile.value) return
         viewModelScope.launch {
-            repository.updateProfile(
-                displayName = displayName,
-                bio = bio,
-                handle = handle,
-                showLastSeen = showLastSeen,
-                showReadReceipts = showReadReceipts,
-                defaultDisappearHours = defaultDisappearHours,
-            ).onSuccess {
-                _events.tryEmit("تم حفظ الإعدادات بنجاح")
-                onDone()
-            }.onFailure { _events.tryEmit(friendlyErrorMessage(it)) }
+            _isSavingProfile.value = true
+            try {
+                repository.updateProfile(
+                    displayName = displayName,
+                    bio = bio,
+                    handle = handle,
+                    showLastSeen = showLastSeen,
+                    showReadReceipts = showReadReceipts,
+                    defaultDisappearHours = defaultDisappearHours,
+                    photoUrl = photoUrl,
+                ).onSuccess {
+                    _events.tryEmit("تم حفظ تعديلات الملف الشخصي بنجاح")
+                    onDone()
+                }.onFailure { error ->
+                    val msg = if (error is IllegalArgumentException) {
+                        error.message ?: "تعذّر حفظ الملف الشخصي."
+                    } else {
+                        friendlyErrorMessage(error)
+                    }
+                    _events.tryEmit(msg)
+                }
+            } finally {
+                _isSavingProfile.value = false
+            }
         }
     }
 

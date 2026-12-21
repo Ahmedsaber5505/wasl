@@ -198,7 +198,11 @@ private fun WaslAuthenticatedShell(
     val downloadingPdfIds by viewModel.downloadingPdfIds.collectAsStateWithLifecycle()
     val isUploadingVoice by viewModel.isUploadingVoice.collectAsStateWithLifecycle()
     val downloadingVoiceIds by viewModel.downloadingVoiceIds.collectAsStateWithLifecycle()
+    val isUploadingMedia by viewModel.isUploadingMedia.collectAsStateWithLifecycle()
+    val uploadingMediaLabel by viewModel.uploadingMediaLabel.collectAsStateWithLifecycle()
+    val downloadingMediaIds by viewModel.downloadingMediaIds.collectAsStateWithLifecycle()
     val isAddingContact by viewModel.isAddingContact.collectAsStateWithLifecycle()
+    val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -332,6 +336,24 @@ private fun WaslAuthenticatedShell(
                         },
                         onResolveVoice = { msg, onReady ->
                             viewModel.resolveVoiceFile(context, selectedChat.id, msg, onReady)
+                        },
+                        isUploadingMedia = isUploadingMedia,
+                        uploadingMediaLabel = uploadingMediaLabel,
+                        downloadingMediaIds = downloadingMediaIds,
+                        onSendImage = { uri, replyTo ->
+                            viewModel.sendImageMessage(context, selectedChat, uri, replyTo)
+                        },
+                        onSendVideo = { uri, replyTo ->
+                            viewModel.sendVideoMessage(context, selectedChat, uri, replyTo)
+                        },
+                        onResolveMedia = { msg, silent, onReady ->
+                            viewModel.resolveMediaFile(context, selectedChat.id, msg, silent, onReady)
+                        },
+                        onSaveMedia = { msg ->
+                            viewModel.saveMediaToGallery(context, selectedChat.id, msg)
+                        },
+                        onShareMedia = { msg ->
+                            viewModel.shareMedia(context, selectedChat.id, msg)
                         },
                     )
                 }
@@ -467,6 +489,8 @@ private fun WaslAuthenticatedShell(
                                         profileState = profileState,
                                         fallbackName = viewModel.currentDisplayName,
                                         fallbackPhoto = viewModel.currentPhotoUrl,
+                                        googlePhotoUrl = viewModel.googlePhotoUrl,
+                                        isSavingProfile = isSavingProfile,
                                         themeMode = themeMode,
                                         wallpaperStyle = wallpaperStyle,
                                         notificationSoundEnabled = notificationSoundEnabled,
@@ -474,8 +498,18 @@ private fun WaslAuthenticatedShell(
                                         onSetWallpaperStyle = viewModel::setWallpaperStyle,
                                         onSetNotificationSoundEnabled = viewModel::setNotificationSoundEnabled,
                                         onTestNotificationSound = viewModel::testNotificationSound,
-                                        onUpdateProfile = { name, bio, handle, lastSeen, readReceipts, disappear ->
-                                            viewModel.updateProfile(name, bio, handle, lastSeen, readReceipts, disappear)
+                                        onEncodeAvatar = { uri -> viewModel.encodeAvatarUri(context, uri) },
+                                        onUpdateProfile = { name, bio, handle, lastSeen, readReceipts, disappear, photoUrl, onDone ->
+                                            viewModel.updateProfile(
+                                                displayName = name,
+                                                bio = bio,
+                                                handle = handle,
+                                                showLastSeen = lastSeen,
+                                                showReadReceipts = readReceipts,
+                                                defaultDisappearHours = disappear,
+                                                photoUrl = photoUrl,
+                                                onDone = onDone,
+                                            )
                                         },
                                         onSignOut = {
                                             performSignOut(credentialManager, scope, onSignedOut)

@@ -25,6 +25,8 @@ import {
 
 export const CHUNK_RAW_BYTES = 500_000;
 export const MAX_FILE_BYTES = 3_500_000;
+export const MAX_VIDEO_BYTES = 8_000_000;
+export const MAX_PHOTO_URL_LEN = 60_000;
 export const DEFAULT_DATABASE_ID = 'ai-studio-android-wasl-e2e1f94c-7251-4df7-973c-a98560c5bc86';
 
 let app = null;
@@ -100,6 +102,10 @@ export async function signInGoogle() {
     }
     throw err;
   }
+}
+
+export function getCurrentGooglePhotoUrl() {
+  return auth?.currentUser?.photoURL || '';
 }
 
 export async function signOutUser() {
@@ -213,7 +219,7 @@ export async function ensureUserInitialized(user) {
   const displayName = clampStr(user.displayName, 60, 'مستخدم وصل');
   const handle = deriveHandle(user);
   const email = clampStr(user.email, 120, '');
-  const photoUrl = clampStr(user.photoURL, 500, '');
+  const photoUrl = clampStr(user.photoURL, MAX_PHOTO_URL_LEN, '');
 
   const userSnap = await getDoc(userRef);
   if (!userSnap.exists()) {
@@ -233,9 +239,13 @@ export async function ensureUserInitialized(user) {
     });
   } else {
     const existing = userSnap.data();
+    const preservedPhoto =
+      typeof existing.photoUrl === 'string'
+        ? existing.photoUrl.trim().slice(0, MAX_PHOTO_URL_LEN)
+        : photoUrl;
     await updateDoc(userRef, {
       displayName: clampStr(existing.displayName, 60, displayName),
-      photoUrl: photoUrl || clampStr(existing.photoUrl, 500, ''),
+      photoUrl: preservedPhoto,
       email: email || clampStr(existing.email, 120, ''),
       online: true,
       updatedAt: serverTimestamp(),
@@ -244,13 +254,17 @@ export async function ensureUserInitialized(user) {
 
   const dirSnap = await getDoc(dirRef);
   const profileData = (await getDoc(userRef)).data() || {};
+  const resolvedPhoto =
+    typeof profileData.photoUrl === 'string'
+      ? profileData.photoUrl.trim().slice(0, MAX_PHOTO_URL_LEN)
+      : photoUrl;
   if (!dirSnap.exists()) {
     await setDoc(dirRef, {
       userId: uid,
       displayName: clampStr(profileData.displayName, 60, displayName),
       handle: clampStr(profileData.handle, 40, handle),
       bio: clampStr(profileData.bio, 180, 'متاح على وصل'),
-      photoUrl: clampStr(profileData.photoUrl, 500, photoUrl),
+      photoUrl: resolvedPhoto,
       online: true,
       discoverable: true,
       createdAt: serverTimestamp(),
@@ -261,7 +275,7 @@ export async function ensureUserInitialized(user) {
       displayName: clampStr(profileData.displayName, 60, displayName),
       handle: clampStr(profileData.handle, 40, handle),
       bio: clampStr(profileData.bio, 180, 'متاح على وصل'),
-      photoUrl: clampStr(profileData.photoUrl, 500, photoUrl),
+      photoUrl: resolvedPhoto,
       online: true,
       discoverable: true,
       updatedAt: serverTimestamp(),
@@ -292,27 +306,106 @@ export function observeProfile(uid, onData, onError) {
   );
 }
 
+function sanitizeProfilePhotoUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > MAX_PHOTO_URL_LEN) {
+    throw new Error('حجم الصورة الشخصية كبير جداً.');
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href.slice(0, MAX_PHOTO_URL_LEN);
+    }
+  } catch {
+    // invalid URL
+  }
+  throw new Error('رابط أو صيغة الصورة الشخصية غير صالحة.');
+}
+
 export async function updateProfile(uid, updates) {
-  const displayName = clampStr(updates.displayName, 60, 'مستخدم وصل');
-  const bio = clampStr(updates.bio, 180, '');
-  const payload = {
+  const displayName = typeof updates.displayName === 'string' ? updates.displayName.trim().slice(0, 60) : '';
+  if (!displayName) {
+    throw new Error('يرجى إدخال اسم ظاهر.');
+  }
+  const bio = typeof updates.bio === 'string' ? updates.bio.trim().slice(0, 180) : '';
+
+  const userRef = doc(db, 'users', uid);
+  const dirRef = doc(db, 'directory', uid);
+  const currentSnap = await getDoc(userRef);
+  const currentData = currentSnap.exists() ? currentSnap.data() : {};
+  const oldHandleKey = normalizeHandleKey(currentData.handle || '');
+
+  let nextHandle = null;
+  let newHandleKey = '';
+  if (typeof updates.handle === 'string' && updates.handle.trim()) {
+    newHandleKey = normalizeHandleKey(updates.handle);
+    if (newHandleKey.length < 2 || newHandleKey.length > 40) {
+      throw new Error('المعرّف يجب أن يتكوّن من حرفين إلى 40 حرفاً إنجليزياً أو رقماً أو _ أو -.');
+    }
+    nextHandle = `@${newHandleKey}`.slice(0, 40);
+    if (newHandleKey !== oldHandleKey) {
+      const targetHandleSnap = await getDoc(doc(db, 'handles', newHandleKey));
+      if (targetHandleSnap.exists() && targetHandleSnap.data()?.userId !== uid) {
+        throw new Error('هذا المعرّف مستخدم بالفعل من قِبل مشترك آخر.');
+      }
+    }
+  }
+
+  const userPayload = {
     displayName,
     bio,
     updatedAt: serverTimestamp(),
   };
-  if (typeof updates.showLastSeen === 'boolean') payload.showLastSeen = updates.showLastSeen;
-  if (typeof updates.showReadReceipts === 'boolean') payload.showReadReceipts = updates.showReadReceipts;
-  if ([0, 24, 168].includes(updates.defaultDisappearHours)) {
-    payload.defaultDisappearHours = updates.defaultDisappearHours;
-  }
-  await updateDoc(doc(db, 'users', uid), payload);
-  await updateDoc(doc(db, 'directory', uid), {
+  const dirPayload = {
     displayName,
     bio,
     updatedAt: serverTimestamp(),
-  });
-  if (typeof updates.handle === 'string' && updates.handle.trim()) {
-    await claimHandleSafely(uid, updates.handle.trim());
+  };
+
+  if (nextHandle) {
+    userPayload.handle = nextHandle;
+    dirPayload.handle = nextHandle;
+  }
+  if (typeof updates.photoUrl === 'string') {
+    const cleanPhoto = sanitizeProfilePhotoUrl(updates.photoUrl);
+    userPayload.photoUrl = cleanPhoto;
+    dirPayload.photoUrl = cleanPhoto;
+  }
+  if (typeof updates.showLastSeen === 'boolean') userPayload.showLastSeen = updates.showLastSeen;
+  if (typeof updates.showReadReceipts === 'boolean') userPayload.showReadReceipts = updates.showReadReceipts;
+  if ([0, 24, 168].includes(updates.defaultDisappearHours)) {
+    userPayload.defaultDisappearHours = updates.defaultDisappearHours;
+  }
+
+  await updateDoc(userRef, userPayload);
+  await updateDoc(dirRef, dirPayload);
+
+  if (newHandleKey && nextHandle) {
+    const newHandleRef = doc(db, 'handles', newHandleKey);
+    const newHandleSnap = await getDoc(newHandleRef);
+    if (!newHandleSnap.exists()) {
+      await setDoc(newHandleRef, {
+        userId: uid,
+        handle: nextHandle,
+        createdAt: serverTimestamp(),
+      });
+    }
+    if (oldHandleKey && oldHandleKey !== newHandleKey) {
+      try {
+        const oldHandleRef = doc(db, 'handles', oldHandleKey);
+        const oldHandleSnap = await getDoc(oldHandleRef);
+        if (oldHandleSnap.exists() && oldHandleSnap.data()?.userId === uid) {
+          await deleteDoc(oldHandleRef);
+        }
+      } catch {
+        // Best effort release of previous handle
+      }
+    }
   }
 }
 
@@ -562,6 +655,10 @@ function buildPreviewText(messageType, text, extra = {}) {
       return `🎙️ رسالة صوتية (${extra.voiceDurationSec || 0} ث)`;
     case 'PDF':
       return `📄 ${clampStr(extra.fileName, 100, 'ملف PDF')}`;
+    case 'IMAGE':
+      return '📷 صورة';
+    case 'VIDEO':
+      return '🎬 فيديو';
     case 'LOCATION':
       return `📍 ${clampStr(text.split('\n')[0], 100, 'موقع مشترك')}`;
     case 'POLL':
@@ -625,16 +722,30 @@ export async function sendChunkedFileMessage({
   replyTo = null,
   onProgress = null,
 }) {
+  const isVideo = messageType === 'VIDEO';
+  const maxAllowed = isVideo ? MAX_VIDEO_BYTES : MAX_FILE_BYTES;
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
     throw new Error('الملف فارغ.');
   }
-  if (bytes.length > MAX_FILE_BYTES) {
-    throw new Error('الحد الأقصى لحجم الملف أو الصوت هو 3.5 ميجابايت.');
+  if (bytes.length > maxAllowed) {
+    throw new Error(
+      isVideo
+        ? 'الحد الأقصى لحجم الفيديو هو 8 ميجابايت.'
+        : 'الحد الأقصى لحجم الملف أو الصوت أو الصورة هو 3.5 ميجابايت.'
+    );
   }
 
-  const messageId = makeId(messageType === 'VOICE' ? 'aud' : 'pdf');
+  const prefix =
+    messageType === 'VOICE'
+      ? 'aud'
+      : messageType === 'IMAGE'
+        ? 'img'
+        : messageType === 'VIDEO'
+          ? 'vid'
+          : 'pdf';
+  const messageId = makeId(prefix);
   const chunkCount = Math.ceil(bytes.length / CHUNK_RAW_BYTES);
-  if (chunkCount > 7) {
+  if (chunkCount > 16) {
     throw new Error('حجم الملف يتجاوز الحد المسموح به.');
   }
 

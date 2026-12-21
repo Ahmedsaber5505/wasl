@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -45,8 +46,10 @@ import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
@@ -95,7 +98,13 @@ import com.example.data.CallType
 import com.example.data.ChatMessage
 import com.example.data.ChatThread
 import com.example.data.ChatType
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import com.example.data.LocationShareHelper
+import com.example.data.MediaFileManager
 import com.example.data.MessageType
 import com.example.data.PdfFileManager
 import com.example.data.RecordedVoiceClip
@@ -154,6 +163,14 @@ fun ChatRoomScreen(
     downloadingVoiceIds: Set<String> = emptySet(),
     onSendVoice: (RecordedVoiceClip, ChatMessage?) -> Unit = { _, _ -> },
     onResolveVoice: (ChatMessage, (File) -> Unit) -> Unit = { _, _ -> },
+    isUploadingMedia: Boolean = false,
+    uploadingMediaLabel: String = "",
+    downloadingMediaIds: Set<String> = emptySet(),
+    onSendImage: (Uri, ChatMessage?) -> Unit = { _, _ -> },
+    onSendVideo: (Uri, ChatMessage?) -> Unit = { _, _ -> },
+    onResolveMedia: (ChatMessage, Boolean, (File) -> Unit) -> Unit = { _, _, _ -> },
+    onSaveMedia: (ChatMessage) -> Unit = {},
+    onShareMedia: (ChatMessage) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -200,11 +217,31 @@ fun ChatRoomScreen(
     var showLocationSheet by remember { mutableStateOf(false) }
     var showEventSheet by remember { mutableStateOf(false) }
 
+    var viewingMedia by remember { mutableStateOf<Pair<ChatMessage, File>?>(null) }
+
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             onSendPdf(uri, replyingTo)
+            replyingTo = null
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSendImage(uri, replyingTo)
+            replyingTo = null
+        }
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSendVideo(uri, replyingTo)
             replyingTo = null
         }
     }
@@ -387,6 +424,7 @@ fun ChatRoomScreen(
                                 isPlayingVoice = playingMessageId == msg.id,
                                 isDownloadingVoice = msg.id in downloadingVoiceIds,
                                 isDownloadingPdf = msg.id in downloadingPdfIds,
+                                isDownloadingMedia = msg.id in downloadingMediaIds,
                                 onToggleVoice = {
                                     if (playingMessageId == msg.id) {
                                         audioManager.stopPlayback()
@@ -404,6 +442,9 @@ fun ChatRoomScreen(
                                     }
                                 },
                                 onOpenPdf = { share -> onOpenPdf(msg, share) },
+                                onResolveMedia = { silent, onReady -> onResolveMedia(msg, silent, onReady) },
+                                onOpenMedia = { file -> viewingMedia = msg to file },
+                                onSaveMedia = { onSaveMedia(msg) },
                                 onVotePoll = { idx -> onVotePoll(msg, idx) },
                                 onToggleChecklist = { idx -> onToggleChecklist(msg, idx) },
                                 onLongPressOrTap = { actionMessage = msg },
@@ -414,8 +455,8 @@ fun ChatRoomScreen(
             }
         }
 
-        // Upload Progress Bar (PDF or Voice)
-        AnimatedVisibility(visible = isUploadingPdf || isUploadingVoice) {
+        // Upload Progress Bar (PDF, Voice, Image, or Video)
+        AnimatedVisibility(visible = isUploadingPdf || isUploadingVoice || isUploadingMedia) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.fillMaxWidth(),
@@ -431,7 +472,11 @@ fun ChatRoomScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = if (isUploadingPdf) "جارٍ رفع وإرسال ملف PDF…" else "جارٍ رفع وإرسال الرسالة الصوتية…",
+                        text = when {
+                            isUploadingMedia -> uploadingMediaLabel.ifBlank { "جارٍ رفع الوسائط…" }
+                            isUploadingPdf -> "جارٍ رفع وإرسال ملف PDF…"
+                            else -> "جارٍ رفع وإرسال الرسالة الصوتية…"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.SemiBold,
@@ -661,12 +706,42 @@ fun ChatRoomScreen(
     if (showAttachSheet) {
         AttachMenuSheet(
             onDismiss = { showAttachSheet = false },
+            onPickImage = {
+                imagePickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onPickVideo = {
+                videoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                )
+            },
             onPickPdf = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
             onPickPoll = { showPollSheet = true },
             onPickChecklist = { showChecklistSheet = true },
             onPickLocation = { showLocationSheet = true },
             onPickEvent = { showEventSheet = true },
         )
+    }
+
+    viewingMedia?.let { (mediaMsg, mediaFile) ->
+        if (mediaMsg.typeEnum == MessageType.VIDEO) {
+            VideoViewerDialog(
+                file = mediaFile,
+                title = mediaMsg.fileName.ifBlank { "فيديو" },
+                onDismiss = { viewingMedia = null },
+                onSave = { onSaveMedia(mediaMsg) },
+                onShare = { onShareMedia(mediaMsg) },
+            )
+        } else {
+            ImageViewerDialog(
+                file = mediaFile,
+                title = mediaMsg.fileName.ifBlank { "صورة" },
+                onDismiss = { viewingMedia = null },
+                onSave = { onSaveMedia(mediaMsg) },
+                onShare = { onShareMedia(mediaMsg) },
+            )
+        }
     }
 
     if (showPollSheet) {
@@ -717,8 +792,12 @@ private fun MessageBubble(
     isPlayingVoice: Boolean,
     isDownloadingVoice: Boolean,
     isDownloadingPdf: Boolean,
+    isDownloadingMedia: Boolean,
     onToggleVoice: () -> Unit,
     onOpenPdf: (Boolean) -> Unit,
+    onResolveMedia: (Boolean, (File) -> Unit) -> Unit,
+    onOpenMedia: (File) -> Unit,
+    onSaveMedia: () -> Unit,
     onVotePoll: (Int) -> Unit,
     onToggleChecklist: (Int) -> Unit,
     onLongPressOrTap: () -> Unit,
@@ -1102,6 +1181,194 @@ private fun MessageBubble(
                                         )
                                     }
                                 }
+                            }
+                        }
+                        MessageType.IMAGE -> {
+                            val imgContext = LocalContext.current
+                            var localFile by remember(message.id, message.localFilePath) {
+                                mutableStateOf(MediaFileManager.getCachedFile(imgContext, message))
+                            }
+                            LaunchedEffect(message.id) {
+                                if (localFile == null && message.fileChunkCount > 0L) {
+                                    onResolveMedia(true) { file -> localFile = file }
+                                }
+                            }
+                            val sizeLabel = MediaFileManager.formatMediaSize(message.fileSizeBytes)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(min = 200.dp, max = 264.dp)
+                                        .height(210.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.Black.copy(alpha = 0.16f))
+                                        .clickable {
+                                            val ready = localFile
+                                            if (ready != null) {
+                                                onOpenMedia(ready)
+                                            } else {
+                                                onResolveMedia(false) { file ->
+                                                    localFile = file
+                                                    onOpenMedia(file)
+                                                }
+                                            }
+                                        }
+                                        .testTag("image_message_card"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val file = localFile
+                                    if (file != null) {
+                                        AsyncImage(
+                                            model = file,
+                                            contentDescription = "صورة",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else if (isDownloadingMedia) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(26.dp),
+                                                strokeWidth = 2.dp,
+                                                color = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                            )
+                                            Text("جارٍ تحميل الصورة…", style = MaterialTheme.typography.labelSmall, color = metaColor)
+                                        }
+                                    } else {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Image,
+                                                contentDescription = "تحميل الصورة",
+                                                tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(34.dp),
+                                            )
+                                            Text("اضغط لتحميل الصورة", style = MaterialTheme.typography.labelSmall, color = metaColor)
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = onSaveMedia,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                            .testTag("image_save_button"),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Download,
+                                            contentDescription = "حفظ الصورة",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                if (sizeLabel.isNotBlank()) {
+                                    Text(
+                                        text = "صورة • $sizeLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = metaColor,
+                                    )
+                                }
+                            }
+                        }
+                        MessageType.VIDEO -> {
+                            val vidContext = LocalContext.current
+                            var localFile by remember(message.id, message.localFilePath) {
+                                mutableStateOf(MediaFileManager.getCachedFile(vidContext, message))
+                            }
+                            var thumb by remember(message.id) { mutableStateOf<Bitmap?>(null) }
+                            LaunchedEffect(localFile) {
+                                val f = localFile
+                                if (f != null && thumb == null) {
+                                    thumb = MediaFileManager.extractVideoThumbnail(f)
+                                }
+                            }
+                            val sizeLabel = MediaFileManager.formatMediaSize(message.fileSizeBytes)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(min = 210.dp, max = 264.dp)
+                                        .height(175.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF141E22))
+                                        .clickable {
+                                            val ready = localFile
+                                            if (ready != null) {
+                                                onOpenMedia(ready)
+                                            } else {
+                                                onResolveMedia(false) { file ->
+                                                    localFile = file
+                                                    onOpenMedia(file)
+                                                }
+                                            }
+                                        }
+                                        .testTag("video_message_card"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val bmp = thumb
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = "معاينة الفيديو",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.28f)),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.58f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isDownloadingMedia) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(26.dp),
+                                                strokeWidth = 2.5.dp,
+                                                color = Color.White,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (localFile != null) Icons.Filled.PlayArrow else Icons.Filled.Download,
+                                                contentDescription = if (localFile != null) "تشغيل الفيديو" else "تحميل الفيديو",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(30.dp),
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = onSaveMedia,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                            .testTag("video_save_button"),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Download,
+                                            contentDescription = "حفظ الفيديو",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = when {
+                                        isDownloadingMedia -> "جارٍ تنزيل الفيديو…"
+                                        localFile != null -> "فيديو • $sizeLabel • اضغط للتشغيل"
+                                        else -> "فيديو • $sizeLabel • اضغط للتحميل والتشغيل"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = metaColor,
+                                )
                             }
                         }
                     }

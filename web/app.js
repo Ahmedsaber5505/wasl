@@ -32,7 +32,10 @@ import {
   postStatus,
   toggleStatusLike,
   deleteStatus,
+  getCurrentGooglePhotoUrl,
   MAX_FILE_BYTES,
+  MAX_VIDEO_BYTES,
+  MAX_PHOTO_URL_LEN,
 } from './firebase-service.js';
 import { WebRtcCallController } from './webrtc-call.js';
 
@@ -130,9 +133,18 @@ function safeHttpUrl(url) {
   }
 }
 
+function safeAvatarSrc(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return safeHttpUrl(trimmed);
+}
+
 function renderAvatar(container, name, photoUrl) {
   clearEl(container);
-  const safeUrl = safeHttpUrl(photoUrl);
+  const safeUrl = safeAvatarSrc(photoUrl);
   if (safeUrl) {
     const img = el('img', {
       src: safeUrl,
@@ -719,6 +731,10 @@ function renderMessages() {
       bubble.appendChild(renderVoiceBubble(chat, msg));
     } else if (msg.messageType === 'PDF') {
       bubble.appendChild(renderPdfBubble(chat, msg));
+    } else if (msg.messageType === 'IMAGE') {
+      bubble.appendChild(renderImageBubble(chat, msg));
+    } else if (msg.messageType === 'VIDEO') {
+      bubble.appendChild(renderVideoBubble(chat, msg));
     } else if (msg.messageType === 'LOCATION') {
       bubble.appendChild(renderLocationBubble(msg));
     } else if (msg.messageType === 'POLL') {
@@ -1041,6 +1057,273 @@ async function handlePdfPicked(event) {
   } catch (err) {
     console.error('PDF upload failed:', err);
     showToast(err?.message || 'تعذّر إرسال ملف PDF.');
+  } finally {
+    hideUploadBanner();
+  }
+}
+
+function guessMediaMime(fileName, isVideo) {
+  const lower = String(fileName || '').toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.3gp')) return 'video/3gpp';
+  return isVideo ? 'video/mp4' : 'image/jpeg';
+}
+
+function openMediaLightbox(type, url, fileName) {
+  const lb = $('media-lightbox');
+  const content = $('lightbox-content');
+  clearEl(content);
+  $('lightbox-title').textContent = fileName || (type === 'VIDEO' ? 'فيديو' : 'صورة');
+  const dl = $('lightbox-download');
+  dl.href = url;
+  dl.download = fileName || (type === 'VIDEO' ? 'wasl-video.mp4' : 'wasl-photo.jpg');
+
+  if (type === 'VIDEO') {
+    content.appendChild(
+      el('video', { src: url, controls: 'controls', autoplay: 'autoplay', playsinline: 'playsinline' })
+    );
+  } else {
+    content.appendChild(el('img', { src: url, alt: fileName || 'صورة' }));
+  }
+  lb.classList.remove('hidden');
+}
+
+function closeMediaLightbox() {
+  const lb = $('media-lightbox');
+  const content = $('lightbox-content');
+  const video = content.querySelector('video');
+  if (video) video.pause();
+  clearEl(content);
+  lb.classList.add('hidden');
+}
+
+function renderImageBubble(chat, msg) {
+  const cacheKey = `${chat.id}_${msg.id}`;
+  const fileName = msg.fileName || 'photo.jpg';
+  const wrap = el('div', { className: 'msg-media-wrap' });
+  const box = el('div', { className: 'msg-image-box' });
+  const actions = el('div', { className: 'msg-media-actions' });
+  const sizeLabel = el('span', { className: 'media-sub', text: `صورة • ${formatBytes(msg.fileSizeBytes || 0)}` });
+  const dlLink = el('a', {
+    className: 'media-dl-btn hidden',
+    download: fileName,
+    text: '⬇ تحميل',
+  });
+  actions.appendChild(sizeLabel);
+  actions.appendChild(dlLink);
+
+  const showImg = (url) => {
+    clearEl(box);
+    box.appendChild(el('img', { className: 'msg-image-thumb', src: url, alt: fileName }));
+    dlLink.href = url;
+    dlLink.classList.remove('hidden');
+  };
+
+  const loadImage = async (openAfter = false) => {
+    let url = state.blobUrlCache.get(cacheKey);
+    if (!url) {
+      clearEl(box);
+      box.appendChild(el('span', { className: 'media-sub', text: 'جارٍ تحميل الصورة…' }));
+      try {
+        const bytes = await downloadFileChunks(state.me.userId, chat.id, msg.id);
+        const blob = new Blob([bytes], { type: guessMediaMime(fileName, false) });
+        url = URL.createObjectURL(blob);
+        state.blobUrlCache.set(cacheKey, url);
+      } catch (err) {
+        console.error('Image load error:', err);
+        clearEl(box);
+        box.appendChild(el('span', { className: 'media-sub', text: 'تعذّر التحميل — اضغط للمحاولة' }));
+        return;
+      }
+    }
+    showImg(url);
+    if (openAfter) openMediaLightbox('IMAGE', url, fileName);
+  };
+
+  const cached = state.blobUrlCache.get(cacheKey);
+  if (cached) showImg(cached);
+  else loadImage(false);
+
+  box.addEventListener('click', () => {
+    const url = state.blobUrlCache.get(cacheKey);
+    if (url) openMediaLightbox('IMAGE', url, fileName);
+    else loadImage(true);
+  });
+
+  wrap.appendChild(box);
+  wrap.appendChild(actions);
+  return wrap;
+}
+
+function renderVideoBubble(chat, msg) {
+  const cacheKey = `${chat.id}_${msg.id}`;
+  const fileName = msg.fileName || 'video.mp4';
+  const wrap = el('div', { className: 'msg-media-wrap' });
+  const box = el('div', { className: 'msg-video-box' });
+  const loadBtn = el('button', {
+    type: 'button',
+    className: 'media-card',
+    text: '',
+  });
+  loadBtn.appendChild(el('div', { className: 'media-icon event', text: '▶' }));
+  const loadSub = el('div', {
+    className: 'media-sub',
+    text: `${formatBytes(msg.fileSizeBytes || 0)} • اضغط للتحميل والتشغيل`,
+  });
+  loadBtn.appendChild(
+    el('div', { className: 'media-info' }, [
+      el('div', { className: 'media-title', text: fileName }),
+      loadSub,
+    ])
+  );
+
+  const actions = el('div', { className: 'msg-media-actions' });
+  const metaLabel = el('span', { className: 'media-sub', text: `فيديو • ${formatBytes(msg.fileSizeBytes || 0)}` });
+  const dlLink = el('a', { className: 'media-dl-btn hidden', download: fileName, text: '⬇ تحميل' });
+  const fullBtn = el('button', { type: 'button', className: 'media-dl-btn hidden', text: '⛶ تكبير' });
+  actions.appendChild(metaLabel);
+  actions.appendChild(el('div', { style: 'display:flex; gap:6px;' }, [fullBtn, dlLink]));
+
+  const showVideo = (url) => {
+    clearEl(box);
+    box.appendChild(
+      el('video', { className: 'msg-video-player', src: url, controls: 'controls', playsinline: 'playsinline' })
+    );
+    dlLink.href = url;
+    dlLink.classList.remove('hidden');
+    fullBtn.classList.remove('hidden');
+    fullBtn.onclick = () => openMediaLightbox('VIDEO', url, fileName);
+  };
+
+  const cached = state.blobUrlCache.get(cacheKey);
+  if (cached) {
+    showVideo(cached);
+  } else {
+    loadBtn.addEventListener('click', async () => {
+      loadBtn.disabled = true;
+      loadSub.textContent = 'جارٍ تحميل الفيديو…';
+      try {
+        const bytes = await downloadFileChunks(state.me.userId, chat.id, msg.id);
+        const blob = new Blob([bytes], { type: guessMediaMime(fileName, true) });
+        const url = URL.createObjectURL(blob);
+        state.blobUrlCache.set(cacheKey, url);
+        showVideo(url);
+      } catch (err) {
+        console.error('Video load error:', err);
+        loadBtn.disabled = false;
+        loadSub.textContent = 'تعذّر التحميل — اضغط للمحاولة';
+        showToast('تعذّر تحميل الفيديو.');
+      }
+    });
+    box.appendChild(loadBtn);
+  }
+
+  wrap.appendChild(box);
+  wrap.appendChild(actions);
+  return wrap;
+}
+
+async function compressImageFile(file) {
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('تعذّر قراءة الصورة.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('تنسيق الصورة غير مدعوم.'));
+    image.src = dataUrl;
+  });
+
+  const renderBlob = (maxDim, quality) =>
+    new Promise((resolve, reject) => {
+      const ratio = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 1) * ratio));
+      const h = Math.max(1, Math.round((img.naturalHeight || 1) * ratio));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('تعذّر ضغط الصورة.'))),
+        'image/jpeg',
+        quality
+      );
+    });
+
+  let blob = await renderBlob(1600, 0.82);
+  if (blob.size > MAX_FILE_BYTES) blob = await renderBlob(1280, 0.7);
+  if (blob.size > MAX_FILE_BYTES) blob = await renderBlob(1024, 0.6);
+  if (blob.size > MAX_FILE_BYTES) {
+    throw new Error('حجم الصورة كبير جداً حتى بعد الضغط.');
+  }
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function handleImagePicked(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  const chat = getActiveChat();
+  if (!file || !chat) return;
+  showUploadBanner('جارٍ ضغط ورفع الصورة…');
+  try {
+    const bytes = await compressImageFile(file);
+    const baseName = (file.name || 'photo').replace(/\.[^.]+$/, '') || 'photo';
+    await sendChunkedFileMessage({
+      chat,
+      me: state.me,
+      messageType: 'IMAGE',
+      bytes,
+      fileName: `${baseName}.jpg`,
+      text: 'صورة',
+      replyTo: state.replyTo,
+      onProgress: (done, total) => showUploadBanner(`جارٍ رفع الصورة (${done}/${total})…`),
+    });
+    state.replyTo = null;
+    updateReplyEditBar();
+  } catch (err) {
+    console.error('Image upload failed:', err);
+    showToast(err?.message || 'تعذّر إرسال الصورة.');
+  } finally {
+    hideUploadBanner();
+  }
+}
+
+async function handleVideoPicked(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  const chat = getActiveChat();
+  if (!file || !chat) return;
+  if (file.size > MAX_VIDEO_BYTES) {
+    showToast('الحد الأقصى لحجم الفيديو هو 8 ميجابايت (اختر مقطعاً أقصر أو بدقة أقل).');
+    return;
+  }
+  showUploadBanner('جارٍ رفع وإرسال الفيديو…');
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await sendChunkedFileMessage({
+      chat,
+      me: state.me,
+      messageType: 'VIDEO',
+      bytes,
+      fileName: file.name || 'video.mp4',
+      text: 'فيديو',
+      replyTo: state.replyTo,
+      onProgress: (done, total) => showUploadBanner(`جارٍ رفع الفيديو (${done}/${total})…`),
+    });
+    state.replyTo = null;
+    updateReplyEditBar();
+    showToast('تم إرسال الفيديو بنجاح.');
+  } catch (err) {
+    console.error('Video upload failed:', err);
+    showToast(err?.message || 'تعذّر إرسال الفيديو.');
   } finally {
     hideUploadBanner();
   }
@@ -1433,8 +1716,135 @@ function openNewChatModal() {
   );
 }
 
+const QUICK_BIO_PRESETS = [
+  'متاح على وصل',
+  'مشغول حالياً',
+  'في العمل',
+  'لا أستقبل مكالمات الآن',
+];
+
+function normalizeHandlePreview(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+}
+
+async function compressAvatarFile(file) {
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('تعذّر قراءة الصورة.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('تنسيق الصورة غير مدعوم.'));
+    image.src = dataUrl;
+  });
+
+  const renderSquare = (size, quality) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    const side = Math.min(iw, ih);
+    const sx = Math.floor((iw - side) / 2);
+    const sy = Math.floor((ih - side) / 2);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', quality);
+  };
+
+  let out = renderSquare(256, 0.78);
+  if (out.length > 52_000) out = renderSquare(200, 0.62);
+  if (out.length > Math.min(58_000, MAX_PHOTO_URL_LEN)) {
+    throw new Error('حجم الصورة كبير جداً، جرّب صورة أخرى.');
+  }
+  return out;
+}
+
 // ---- Settings Modal ----
 function openSettingsModal() {
+  const initialPhoto = typeof state.me?.photoUrl === 'string' ? state.me.photoUrl : '';
+  const googlePhoto = getCurrentGooglePhotoUrl();
+  let draftPhoto = initialPhoto;
+
+  const avatarPreview = el('div', {
+    className: 'avatar avatar-xl',
+    style: 'width:84px; height:84px; font-size:30px; cursor:pointer;',
+    title: 'اضغط لتغيير الصورة الشخصية',
+  });
+  renderAvatar(avatarPreview, state.me?.displayName || 'مستخدم وصل', draftPhoto);
+
+  const fileInput = el('input', {
+    type: 'file',
+    accept: 'image/*',
+    className: 'hidden',
+  });
+
+  const removePhotoBtn = el('button', {
+    type: 'button',
+    className: 'btn-outline btn-sm',
+    text: 'إزالة',
+  });
+
+  const restoreGoogleBtn = el('button', {
+    type: 'button',
+    className: 'btn-outline btn-sm',
+    text: 'صورة Google',
+  });
+
+  const syncAvatarActions = () => {
+    renderAvatar(avatarPreview, nameInput.value.trim() || state.me?.displayName || 'و', draftPhoto);
+    removePhotoBtn.classList.toggle('hidden', !draftPhoto);
+    restoreGoogleBtn.classList.toggle('hidden', !googlePhoto || draftPhoto === googlePhoto);
+  };
+
+  avatarPreview.addEventListener('click', () => fileInput.click());
+
+  const pickPhotoBtn = el('button', {
+    type: 'button',
+    className: 'btn-outline btn-sm',
+    text: 'تغيير الصورة',
+    onClick: () => fileInput.click(),
+  });
+
+  removePhotoBtn.addEventListener('click', () => {
+    draftPhoto = '';
+    syncAvatarActions();
+  });
+
+  restoreGoogleBtn.addEventListener('click', () => {
+    if (!googlePhoto) return;
+    draftPhoto = googlePhoto;
+    syncAvatarActions();
+  });
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    pickPhotoBtn.disabled = true;
+    pickPhotoBtn.textContent = 'جارٍ التجهيز…';
+    try {
+      draftPhoto = await compressAvatarFile(file);
+      syncAvatarActions();
+    } catch (err) {
+      showToast(err?.message || 'تعذّر تجهيز الصورة الشخصية.');
+    } finally {
+      pickPhotoBtn.disabled = false;
+      pickPhotoBtn.textContent = 'تغيير الصورة';
+    }
+  });
+
+  const nameCounter = el('span', { className: 'media-sub', text: '' });
   const nameInput = el('input', {
     type: 'text',
     className: 'field-input',
@@ -1442,27 +1852,107 @@ function openSettingsModal() {
     maxlength: '60',
     placeholder: 'اسمك الظاهر',
   });
-  const bioInput = el('input', {
+
+  const handleHint = el('div', { className: 'media-sub', text: '' });
+  const handleInput = el('input', {
     type: 'text',
     className: 'field-input',
-    value: state.me?.bio || '',
+    dir: 'ltr',
+    value: String(state.me?.handle || '').replace(/^@+/, ''),
+    maxlength: '40',
+    placeholder: 'wasl_user',
+  });
+
+  const bioCounter = el('span', { className: 'media-sub', text: '' });
+  const bioInput = el('textarea', {
+    className: 'field-input',
+    rows: '2',
     maxlength: '180',
     placeholder: 'النبذة التعريفية',
+    style: 'resize:vertical;',
   });
+  bioInput.value = state.me?.bio || '';
+
+  const refreshCounters = () => {
+    nameCounter.textContent = `${nameInput.value.length}/60`;
+    bioCounter.textContent = `${bioInput.value.length}/180`;
+    const norm = normalizeHandlePreview(handleInput.value);
+    handleHint.textContent =
+      norm.length >= 2
+        ? `سيُحفظ كـ @${norm} (أحرف إنجليزية وأرقام و _ و -)`
+        : 'يجب إدخال حرفين إنجليزيين أو أرقام على الأقل.';
+    renderAvatar(avatarPreview, nameInput.value.trim() || state.me?.displayName || 'و', draftPhoto);
+  };
+  nameInput.addEventListener('input', refreshCounters);
+  handleInput.addEventListener('input', refreshCounters);
+  bioInput.addEventListener('input', refreshCounters);
+  syncAvatarActions();
+  refreshCounters();
+
+  const bioPresetsRow = el(
+    'div',
+    { className: 'wp-row', style: 'flex-wrap:wrap;' },
+    QUICK_BIO_PRESETS.map((preset) =>
+      el('button', {
+        type: 'button',
+        className: 'chip',
+        text: preset,
+        onClick: () => {
+          bioInput.value = preset;
+          refreshCounters();
+        },
+      })
+    )
+  );
+
+  const avatarSection = el(
+    'div',
+    { style: 'display:flex; flex-direction:column; align-items:center; gap:10px; padding:4px 0 8px;' },
+    [
+      avatarPreview,
+      fileInput,
+      el('div', { style: 'display:flex; flex-wrap:wrap; justify-content:center; gap:8px;' }, [
+        pickPhotoBtn,
+        removePhotoBtn,
+        restoreGoogleBtn,
+      ]),
+    ]
+  );
 
   const saveBtn = el('button', {
     type: 'button',
     className: 'btn-primary',
     text: 'حفظ الملف الشخصي',
     onClick: async () => {
+      const displayName = nameInput.value.trim();
+      if (!displayName) {
+        showToast('يرجى إدخال اسم ظاهر.');
+        return;
+      }
+      const normHandle = normalizeHandlePreview(handleInput.value);
+      if (normHandle.length < 2) {
+        showToast('المعرّف يجب أن يتكوّن من حرفين إنجليزيين أو أرقام على الأقل.');
+        return;
+      }
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'جارٍ الحفظ…';
       try {
-        await updateProfile(state.me.userId, {
-          displayName: nameInput.value.trim(),
+        const updates = {
+          displayName,
           bio: bioInput.value.trim(),
-        });
-        showToast('تم حفظ ملفك الشخصي.');
-      } catch {
-        showToast('تعذّر حفظ التعديلات.');
+          handle: normHandle,
+        };
+        if (draftPhoto !== initialPhoto) {
+          updates.photoUrl = draftPhoto;
+        }
+        await updateProfile(state.me.userId, updates);
+        showToast('تم حفظ ملفك الشخصي بنجاح.');
+        closeModal();
+      } catch (err) {
+        showToast(err?.message || 'تعذّر حفظ التعديلات.');
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'حفظ الملف الشخصي';
       }
     },
   });
@@ -1586,10 +2076,21 @@ function openSettingsModal() {
   openModal(
     'الإعدادات والملف الشخصي',
     el('div', { className: 'modal-form' }, [
-      el('label', { className: 'field-label', text: 'الاسم' }),
+      avatarSection,
+      el('div', { style: 'display:flex; justify-content:space-between; align-items:center;' }, [
+        el('label', { className: 'field-label', text: 'الاسم الظاهر' }),
+        nameCounter,
+      ]),
       nameInput,
-      el('label', { className: 'field-label', text: 'النبذة' }),
+      el('label', { className: 'field-label', text: 'المعرّف الخاص (@handle)' }),
+      handleInput,
+      handleHint,
+      el('div', { style: 'display:flex; justify-content:space-between; align-items:center;' }, [
+        el('label', { className: 'field-label', text: 'النبذة' }),
+        bioCounter,
+      ]),
       bioInput,
+      bioPresetsRow,
       saveBtn,
       el('hr', { className: 'modal-hr' }),
       shareSection,
@@ -1924,13 +2425,21 @@ function bindEvents() {
     if (!btn) return;
     $('attach-menu').classList.add('hidden');
     const action = btn.dataset.attach;
-    if (action === 'pdf') $('pdf-file-input').click();
+    if (action === 'image') $('image-file-input').click();
+    else if (action === 'video') $('video-file-input').click();
+    else if (action === 'pdf') $('pdf-file-input').click();
     else if (action === 'location') openLocationModal();
     else if (action === 'poll') openPollModal();
     else if (action === 'checklist') openChecklistModal();
     else if (action === 'event') openEventModal();
   });
+  $('image-file-input').addEventListener('change', handleImagePicked);
+  $('video-file-input').addEventListener('change', handleVideoPicked);
   $('pdf-file-input').addEventListener('change', handlePdfPicked);
+  $('lightbox-close').addEventListener('click', closeMediaLightbox);
+  $('media-lightbox').addEventListener('click', (e) => {
+    if (e.target === $('media-lightbox')) closeMediaLightbox();
+  });
 
   $('modal-close').addEventListener('click', closeModal);
   $('modal-backdrop').addEventListener('click', (e) => {

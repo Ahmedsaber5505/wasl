@@ -14,7 +14,7 @@ sealed interface UiState<out T> {
 
 enum class ChatType { DIRECT, GROUP, SELF }
 
-enum class MessageType { TEXT, VOICE, POLL, CHECKLIST, LOCATION, EVENT, PDF }
+enum class MessageType { TEXT, VOICE, POLL, CHECKLIST, LOCATION, EVENT, PDF, IMAGE, VIDEO }
 
 enum class CallType { AUDIO, VIDEO }
 

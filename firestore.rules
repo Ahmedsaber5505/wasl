@@ -47,7 +47,7 @@ service cloud.firestore {
         data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
         data.bio is string && data.bio.size() <= 180 &&
         isOptionalString(data, 'email', 120) &&
-        isOptionalString(data, 'photoUrl', 500) &&
+        isOptionalString(data, 'photoUrl', 60000) &&
         data.online is bool &&
         data.showLastSeen is bool &&
         data.showReadReceipts is bool &&
@@ -61,7 +61,7 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
         data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
         data.bio is string && data.bio.size() <= 180 &&
-        isOptionalString(data, 'photoUrl', 500) &&
+        isOptionalString(data, 'photoUrl', 60000) &&
         data.online is bool &&
         data.discoverable is bool &&
         isValidTimestamp(data.createdAt) &&
@@ -73,7 +73,7 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
         data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
         data.bio is string && data.bio.size() <= 180 &&
-        isOptionalString(data, 'photoUrl', 500) &&
+        isOptionalString(data, 'photoUrl', 60000) &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -89,7 +89,7 @@ service cloud.firestore {
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
         data.memberUids[0] is string &&
         isOptionalString(data, 'peerName', 60) &&
-        isOptionalString(data, 'peerPhotoUrl', 500) &&
+        isOptionalString(data, 'peerPhotoUrl', 60000) &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
         data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
         data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
@@ -115,7 +115,7 @@ service cloud.firestore {
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
         data.memberUids[0] is string &&
-        data.messageType is string && data.messageType in ['TEXT', 'VOICE', 'POLL', 'CHECKLIST', 'LOCATION', 'EVENT', 'PDF'] &&
+        data.messageType is string && data.messageType in ['TEXT', 'VOICE', 'POLL', 'CHECKLIST', 'LOCATION', 'EVENT', 'PDF', 'IMAGE', 'VIDEO'] &&
         data.text is string && data.text.size() <= 1500 &&
         isOptionalString(data, 'replyToId', 128) &&
         isOptionalString(data, 'replyToSender', 60) &&
@@ -123,8 +123,8 @@ service cloud.firestore {
         (!('voiceDurationSec' in data) || (data.voiceDurationSec is int && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 600)) &&
         isOptionalString(data, 'localAudioPath', 500) &&
         isOptionalString(data, 'fileName', 160) &&
-        (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 3500000)) &&
-        (!('fileChunkCount' in data) || (data.fileChunkCount is int && data.fileChunkCount >= 0 && data.fileChunkCount <= 7)) &&
+        (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 8000000)) &&
+        (!('fileChunkCount' in data) || (data.fileChunkCount is int && data.fileChunkCount >= 0 && data.fileChunkCount <= 16)) &&
         isOptionalString(data, 'localFilePath', 500) &&
         (!('pollOptions' in data) || isValidStringList(data.pollOptions, 4)) &&
         (!('pollVotes' in data) || (data.pollVotes is map && data.pollVotes.size() <= 20)) &&
@@ -144,7 +144,7 @@ service cloud.firestore {
         data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
         data.memberUids[0] is string &&
-        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 6 &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 15 &&
         data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 700000 &&
         isValidTimestamp(data.createdAt);
     }
@@ -152,7 +152,7 @@ service cloud.firestore {
     function isValidStatus(data) {
       return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
-        isOptionalString(data, 'authorPhotoUrl', 500) &&
+        isOptionalString(data, 'authorPhotoUrl', 60000) &&
         data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 280 &&
         data.paletteIndex is int && data.paletteIndex >= 0 && data.paletteIndex <= 5 &&
         data.visible is bool &&
@@ -164,7 +164,7 @@ service cloud.firestore {
     function isValidCallLog(data) {
       return data.peerId is string && data.peerId.size() <= 128 &&
         data.peerName is string && data.peerName.size() >= 1 && data.peerName.size() <= 60 &&
-        isOptionalString(data, 'peerPhotoUrl', 500) &&
+        isOptionalString(data, 'peerPhotoUrl', 60000) &&
         data.callType is string && data.callType in ['AUDIO', 'VIDEO'] &&
         data.direction is string && data.direction in ['OUTGOING', 'INCOMING', 'MISSED'] &&
         data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400 &&
@@ -175,10 +175,10 @@ service cloud.firestore {
       return data.callId is string && isValidId(data.callId) &&
         data.callerId is string && data.callerId.size() >= 1 && data.callerId.size() <= 128 &&
         data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
-        isOptionalString(data, 'callerPhotoUrl', 500) &&
+        isOptionalString(data, 'callerPhotoUrl', 60000) &&
         data.calleeId is string && data.calleeId.size() >= 1 && data.calleeId.size() <= 128 &&
         data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 60 &&
-        isOptionalString(data, 'calleePhotoUrl', 500) &&
+        isOptionalString(data, 'calleePhotoUrl', 60000) &&
         data.callerId != data.calleeId &&
         data.memberUids is list && data.memberUids.size() == 2 &&
         data.callerId in data.memberUids && data.calleeId in data.memberUids &&

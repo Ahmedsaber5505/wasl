@@ -21,7 +21,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.util.Base64
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -101,8 +103,19 @@ fun WaslAvatar(
                     )
                 }
                 photoUrl.isNotBlank() -> {
+                    val imageModel: Any = remember(photoUrl) {
+                        if (photoUrl.startsWith("data:image/") && photoUrl.contains(";base64,")) {
+                            try {
+                                Base64.decode(photoUrl.substringAfter(";base64,"), Base64.DEFAULT)
+                            } catch (_: Exception) {
+                                photoUrl
+                            }
+                        } else {
+                            photoUrl
+                        }
+                    }
                     AsyncImage(
-                        model = photoUrl,
+                        model = imageModel,
                         contentDescription = name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

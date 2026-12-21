@@ -164,12 +164,16 @@
             <div class="attach-wrapper">
               <button id="btn-attach" class="icon-btn" type="button" title="إرفاق" aria-label="إرفاق">➕</button>
               <div id="attach-menu" class="attach-menu hidden">
+                <button type="button" data-attach="image"><span>🖼️</span><span>صورة</span></button>
+                <button type="button" data-attach="video"><span>🎬</span><span>فيديو</span></button>
                 <button type="button" data-attach="pdf"><span>📄</span><span>ملف PDF</span></button>
                 <button type="button" data-attach="location"><span>📍</span><span>موقعي من الخرائط</span></button>
                 <button type="button" data-attach="poll"><span>📊</span><span>تصويت حي</span></button>
                 <button type="button" data-attach="checklist"><span>☑️</span><span>قائمة مهام</span></button>
                 <button type="button" data-attach="event"><span>📅</span><span>موعد وتذكير</span></button>
               </div>
+              <input id="image-file-input" type="file" accept="image/*" class="hidden" />
+              <input id="video-file-input" type="file" accept="video/*" class="hidden" />
               <input id="pdf-file-input" type="file" accept="application/pdf" class="hidden" />
             </div>
 
@@ -231,6 +235,16 @@
       </div>
     </div>
     <audio id="remote-audio" autoplay playsinline></audio>
+  </div>
+
+  <!-- Media Lightbox Overlay -->
+  <div id="media-lightbox" class="media-lightbox hidden" role="dialog" aria-modal="true">
+    <div class="media-lightbox-bar">
+      <button id="lightbox-close" class="icon-btn" type="button" aria-label="إغلاق">✖</button>
+      <span id="lightbox-title" class="media-lightbox-title">معاينة</span>
+      <a id="lightbox-download" class="btn-primary btn-sm" download="wasl-media">⬇ تحميل</a>
+    </div>
+    <div id="lightbox-content" class="media-lightbox-content"></div>
   </div>
 
   <script type="module" src="./app.js"></script>

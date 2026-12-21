@@ -61,11 +61,35 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import coil.compose.AsyncImage
 import com.example.data.ChatMessage
 import com.example.data.MessageType
 import com.example.ui.theme.Emerald600
 import com.example.ui.theme.Gold600
 import com.example.ui.theme.Mint400
+import java.io.File
 
 val WaslQuickReactions = listOf("❤️", "👍", "😂", "😮", "🙏", "🔥")
 
@@ -177,6 +201,8 @@ private fun SheetActionItem(
 @Composable
 fun AttachMenuSheet(
     onDismiss: () -> Unit,
+    onPickImage: () -> Unit,
+    onPickVideo: () -> Unit,
     onPickPdf: () -> Unit,
     onPickPoll: () -> Unit,
     onPickChecklist: () -> Unit,
@@ -200,6 +226,22 @@ fun AttachMenuSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 AttachTile(
+                    icon = Icons.Filled.Image,
+                    label = "صورة",
+                    color = Color(0xFF0E7490),
+                    testTag = "attach_image_button",
+                ) {
+                    onDismiss(); onPickImage()
+                }
+                AttachTile(
+                    icon = Icons.Filled.Videocam,
+                    label = "فيديو",
+                    color = Color(0xFF7C3AED),
+                    testTag = "attach_video_button",
+                ) {
+                    onDismiss(); onPickVideo()
+                }
+                AttachTile(
                     icon = Icons.Filled.PictureAsPdf,
                     label = "ملف PDF",
                     color = Color(0xFFC53030),
@@ -207,11 +249,20 @@ fun AttachMenuSheet(
                 ) {
                     onDismiss(); onPickPdf()
                 }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
                 AttachTile(Icons.Filled.Poll, "تصويت", Emerald600) {
                     onDismiss(); onPickPoll()
                 }
                 AttachTile(Icons.Filled.Checklist, "قائمة مهام", Gold600) {
                     onDismiss(); onPickChecklist()
+                }
+                AttachTile(Icons.Filled.LocationOn, "موقع", Color(0xFF2B6CB0)) {
+                    onDismiss(); onPickLocation()
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -219,12 +270,10 @@ fun AttachMenuSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                AttachTile(Icons.Filled.LocationOn, "موقع", Color(0xFF2B6CB0)) {
-                    onDismiss(); onPickLocation()
-                }
                 AttachTile(Icons.Filled.Event, "موعد", Color(0xFF8B4C70)) {
                     onDismiss(); onPickEvent()
                 }
+                Spacer(modifier = Modifier.width(74.dp))
                 Spacer(modifier = Modifier.width(74.dp))
             }
         }
@@ -602,3 +651,151 @@ fun ShareLocationSheet(
     }
 }
 
+
+@Composable
+fun ImageViewerDialog(
+    file: File,
+    title: String,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    onShare: () -> Unit,
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            AsyncImage(
+                model = file,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = newScale
+                            offset = if (newScale > 1f) {
+                                Offset(
+                                    x = (offset.x + pan.x).coerceIn(-600f, 600f),
+                                    y = (offset.y + pan.y).coerceIn(-800f, 800f),
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                        }
+                    }
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y,
+                    ),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "إغلاق", tint = Color.White)
+                }
+                Text(
+                    text = title.ifBlank { "صورة" },
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onSave, modifier = Modifier.testTag("viewer_save_image_button")) {
+                    Icon(Icons.Filled.Download, contentDescription = "حفظ في المعرض", tint = Color.White)
+                }
+                IconButton(onClick = onShare, modifier = Modifier.testTag("viewer_share_image_button")) {
+                    Icon(Icons.Filled.Share, contentDescription = "مشاركة الصورة", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VideoViewerDialog(
+    file: File,
+    title: String,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    onShare: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+            DisposableEffect(file) {
+                onDispose {
+                    videoViewRef?.stopPlayback()
+                    videoViewRef = null
+                }
+            }
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setVideoURI(Uri.fromFile(file))
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = false
+                            start()
+                        }
+                        videoViewRef = this
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.Center)
+                    .navigationBarsPadding(),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "إغلاق", tint = Color.White)
+                }
+                Text(
+                    text = title.ifBlank { "فيديو" },
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onSave, modifier = Modifier.testTag("viewer_save_video_button")) {
+                    Icon(Icons.Filled.Download, contentDescription = "حفظ في المعرض", tint = Color.White)
+                }
+                IconButton(onClick = onShare, modifier = Modifier.testTag("viewer_share_video_button")) {
+                    Icon(Icons.Filled.Share, contentDescription = "مشاركة الفيديو", tint = Color.White)
+                }
+            }
+        }
+    }
+}
