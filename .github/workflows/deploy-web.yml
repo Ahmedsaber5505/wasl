@@ -72,29 +72,40 @@ jobs:
             }
           }
 
-          if (!webConfig && process.env.GOOGLE_SERVICES_JSON) {
-            const gs = parseMaybeBase64Json(process.env.GOOGLE_SERVICES_JSON);
-            const info = gs && gs.project_info;
-            const client = gs && Array.isArray(gs.client) ? gs.client[0] : null;
-            const apiKey = client && Array.isArray(client.api_key) && client.api_key[0]
-              ? client.api_key[0].current_key
-              : '';
-            if (!info || !info.project_id || !apiKey) {
-              throw new Error('GOOGLE_SERVICES_JSON is missing project_id or api_key.');
+          if (!webConfig) {
+            let gs = null;
+            let source = '';
+            if (process.env.GOOGLE_SERVICES_JSON) {
+              gs = parseMaybeBase64Json(process.env.GOOGLE_SERVICES_JSON);
+              source = 'GOOGLE_SERVICES_JSON secret';
+            } else if (fs.existsSync('app/google-services.json')) {
+              gs = parseMaybeBase64Json(fs.readFileSync('app/google-services.json', 'utf8'));
+              source = 'app/google-services.json';
             }
-            webConfig = {
-              apiKey,
-              authDomain: `${info.project_id}.firebaseapp.com`,
-              projectId: info.project_id,
-              storageBucket: info.storage_bucket || `${info.project_id}.firebasestorage.app`,
-              messagingSenderId: info.project_number || '',
-              appId: (client && client.client_info && client.client_info.mobilesdk_app_id) || '',
-              databaseId: DEFAULT_DB_ID,
-            };
+            if (gs) {
+              const info = gs && gs.project_info;
+              const client = gs && Array.isArray(gs.client) ? gs.client[0] : null;
+              const apiKey = client && Array.isArray(client.api_key) && client.api_key[0]
+                ? client.api_key[0].current_key
+                : '';
+              if (!info || !info.project_id || !apiKey) {
+                throw new Error(`${source} is missing project_id or api_key.`);
+              }
+              webConfig = {
+                apiKey,
+                authDomain: `${info.project_id}.firebaseapp.com`,
+                projectId: info.project_id,
+                storageBucket: info.storage_bucket || `${info.project_id}.firebasestorage.app`,
+                messagingSenderId: info.project_number || '',
+                appId: (client && client.client_info && client.client_info.mobilesdk_app_id) || '',
+                databaseId: DEFAULT_DB_ID,
+              };
+              console.log('Loaded Firebase config from:', source);
+            }
           }
 
           if (!webConfig) {
-            throw new Error('Missing GOOGLE_SERVICES_JSON (or FIREBASE_WEB_CONFIG_JSON) secret in GitHub repository settings.');
+            throw new Error('Could not find FIREBASE_WEB_CONFIG_JSON, GOOGLE_SERVICES_JSON, or app/google-services.json.');
           }
 
           const out = `window.__WASL_CONFIG__ = ${JSON.stringify(webConfig, null, 2)};\n`;
@@ -104,6 +115,8 @@ jobs:
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Upload web artifact
         uses: actions/upload-pages-artifact@v3
