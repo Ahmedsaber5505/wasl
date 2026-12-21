@@ -1,0 +1,115 @@
+name: Deploy Wasl Web (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "web/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy-web:
+    name: Build & Deploy Wasl Web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate web/config.js from GitHub Secrets
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIREBASE_WEB_CONFIG_JSON: ${{ secrets.FIREBASE_WEB_CONFIG_JSON }}
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+
+          const DEFAULT_DB_ID = 'ai-studio-android-wasl-e2e1f94c-7251-4df7-973c-a98560c5bc86';
+
+          function parseMaybeBase64Json(raw) {
+            const trimmed = (raw || '').trim();
+            if (!trimmed) return null;
+            if (trimmed.startsWith('{')) {
+              return JSON.parse(trimmed);
+            }
+            const decoded = Buffer.from(trimmed.replace(/\s+/g, ''), 'base64').toString('utf8');
+            return JSON.parse(decoded);
+          }
+
+          let webConfig = null;
+
+          if (process.env.FIREBASE_WEB_CONFIG_JSON) {
+            try {
+              const parsed = parseMaybeBase64Json(process.env.FIREBASE_WEB_CONFIG_JSON);
+              if (parsed && parsed.apiKey && parsed.projectId) {
+                webConfig = {
+                  apiKey: parsed.apiKey,
+                  authDomain: parsed.authDomain || `${parsed.projectId}.firebaseapp.com`,
+                  projectId: parsed.projectId,
+                  storageBucket: parsed.storageBucket || `${parsed.projectId}.firebasestorage.app`,
+                  messagingSenderId: parsed.messagingSenderId || '',
+                  appId: parsed.appId || '',
+                  databaseId: parsed.databaseId || DEFAULT_DB_ID,
+                };
+              }
+            } catch (e) {
+              console.warn('Could not parse FIREBASE_WEB_CONFIG_JSON, falling back to GOOGLE_SERVICES_JSON.');
+            }
+          }
+
+          if (!webConfig && process.env.GOOGLE_SERVICES_JSON) {
+            const gs = parseMaybeBase64Json(process.env.GOOGLE_SERVICES_JSON);
+            const info = gs && gs.project_info;
+            const client = gs && Array.isArray(gs.client) ? gs.client[0] : null;
+            const apiKey = client && Array.isArray(client.api_key) && client.api_key[0]
+              ? client.api_key[0].current_key
+              : '';
+            if (!info || !info.project_id || !apiKey) {
+              throw new Error('GOOGLE_SERVICES_JSON is missing project_id or api_key.');
+            }
+            webConfig = {
+              apiKey,
+              authDomain: `${info.project_id}.firebaseapp.com`,
+              projectId: info.project_id,
+              storageBucket: info.storage_bucket || `${info.project_id}.firebasestorage.app`,
+              messagingSenderId: info.project_number || '',
+              appId: (client && client.client_info && client.client_info.mobilesdk_app_id) || '',
+              databaseId: DEFAULT_DB_ID,
+            };
+          }
+
+          if (!webConfig) {
+            throw new Error('Missing GOOGLE_SERVICES_JSON (or FIREBASE_WEB_CONFIG_JSON) secret in GitHub repository settings.');
+          }
+
+          const out = `window.__WASL_CONFIG__ = ${JSON.stringify(webConfig, null, 2)};\n`;
+          fs.writeFileSync('web/config.js', out, 'utf8');
+          console.log('Generated web/config.js successfully for project:', webConfig.projectId);
+          EOF
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload web artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

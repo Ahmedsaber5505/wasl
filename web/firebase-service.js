@@ -1,0 +1,797 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+} from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  onSnapshot,
+  serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+export const CHUNK_RAW_BYTES = 500_000;
+export const MAX_FILE_BYTES = 3_500_000;
+export const DEFAULT_DATABASE_ID = 'ai-studio-android-wasl-e2e1f94c-7251-4df7-973c-a98560c5bc86';
+
+let app = null;
+let auth = null;
+let db = null;
+
+export function getFirebaseConfig() {
+  const cfg = window.__WASL_CONFIG__;
+  if (!cfg || !cfg.apiKey || !cfg.projectId) {
+    return null;
+  }
+  return {
+    apiKey: cfg.apiKey,
+    authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
+    projectId: cfg.projectId,
+    storageBucket: cfg.storageBucket || `${cfg.projectId}.firebasestorage.app`,
+    messagingSenderId: cfg.messagingSenderId || '',
+    appId: cfg.appId || '',
+    databaseId: cfg.databaseId || DEFAULT_DATABASE_ID,
+  };
+}
+
+export function initFirebase() {
+  const cfg = getFirebaseConfig();
+  if (!cfg) {
+    return { ready: false, error: 'MISSING_CONFIG' };
+  }
+  if (!app) {
+    const appCfg = {
+      apiKey: cfg.apiKey,
+      authDomain: cfg.authDomain,
+      projectId: cfg.projectId,
+      storageBucket: cfg.storageBucket,
+      messagingSenderId: cfg.messagingSenderId,
+    };
+    if (cfg.appId) {
+      appCfg.appId = cfg.appId;
+    }
+    app = initializeApp(appCfg);
+    auth = getAuth(app);
+    auth.languageCode = 'ar';
+    db = getFirestore(app, cfg.databaseId);
+  }
+  return { ready: true, app, auth, db };
+}
+
+export function getCurrentUser() {
+  return auth ? auth.currentUser : null;
+}
+
+export function watchAuthState(callback) {
+  if (!auth) return () => {};
+  getRedirectResult(auth).catch((err) => {
+    console.warn('Redirect sign-in notice:', err?.code || err?.message);
+  });
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInGoogle() {
+  if (!auth) throw new Error('Firebase غير مهيأ بعد.');
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    return await signInWithPopup(auth, provider);
+  } catch (err) {
+    const code = err?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function signOutUser() {
+  if (!auth) return;
+  const user = auth.currentUser;
+  if (user && db) {
+    try {
+      await Promise.allSettled([
+        updateDoc(doc(db, 'users', user.uid), {
+          online: false,
+          updatedAt: serverTimestamp(),
+        }),
+        updateDoc(doc(db, 'directory', user.uid), {
+          online: false,
+          updatedAt: serverTimestamp(),
+        }),
+      ]);
+    } catch {
+      // Ignore offline errors during sign-out
+    }
+  }
+  await signOut(auth);
+}
+
+function makeId(prefix = 'id') {
+  const rand =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : Math.random().toString(36).slice(2, 14) + Date.now().toString(36);
+  return `${prefix}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+}
+
+function clampStr(str, maxLen, fallback = '') {
+  const s = typeof str === 'string' ? str.trim() : '';
+  return (s || fallback).slice(0, maxLen);
+}
+
+function safeTimestampMillis(ts) {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === 'function') return ts.toMillis();
+  if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+  if (typeof ts === 'number') return ts;
+  return 0;
+}
+
+function deriveHandle(user) {
+  const emailLocal = (user.email || '').split('@')[0] || '';
+  const cleaned = emailLocal.replace(/[^a-zA-Z0-9_.]/g, '').toLowerCase();
+  const base = cleaned.length >= 2 ? cleaned : `wasl_${user.uid.slice(0, 6).toLowerCase()}`;
+  return `@${base}`.slice(0, 38);
+}
+
+export function buildDirectChatId(uidA, uidB) {
+  const sorted = [uidA, uidB].sort();
+  return `dm_${sorted[0]}_${sorted[1]}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+}
+
+export function bytesToBase64(bytes) {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, sub);
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const len = binary.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export async function ensureUserInitialized(user) {
+  const uid = user.uid;
+  const userRef = doc(db, 'users', uid);
+  const dirRef = doc(db, 'directory', uid);
+  const displayName = clampStr(user.displayName, 60, 'مستخدم وصل');
+  const handle = deriveHandle(user);
+  const email = clampStr(user.email, 120, '');
+  const photoUrl = clampStr(user.photoURL, 500, '');
+
+  const userSnap = await getDoc(userRef);
+  if (!userSnap.exists()) {
+    await setDoc(userRef, {
+      userId: uid,
+      displayName,
+      handle,
+      bio: 'متاح على وصل للويب والموبايل',
+      email,
+      photoUrl,
+      online: true,
+      showLastSeen: true,
+      showReadReceipts: true,
+      defaultDisappearHours: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    const existing = userSnap.data();
+    await updateDoc(userRef, {
+      displayName: clampStr(existing.displayName, 60, displayName),
+      photoUrl: photoUrl || clampStr(existing.photoUrl, 500, ''),
+      email: email || clampStr(existing.email, 120, ''),
+      online: true,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const dirSnap = await getDoc(dirRef);
+  const profileData = (await getDoc(userRef)).data() || {};
+  if (!dirSnap.exists()) {
+    await setDoc(dirRef, {
+      userId: uid,
+      displayName: clampStr(profileData.displayName, 60, displayName),
+      handle: clampStr(profileData.handle, 40, handle),
+      bio: clampStr(profileData.bio, 180, 'متاح على وصل'),
+      photoUrl: clampStr(profileData.photoUrl, 500, photoUrl),
+      online: true,
+      discoverable: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await updateDoc(dirRef, {
+      displayName: clampStr(profileData.displayName, 60, displayName),
+      handle: clampStr(profileData.handle, 40, handle),
+      bio: clampStr(profileData.bio, 180, 'متاح على وصل'),
+      photoUrl: clampStr(profileData.photoUrl, 500, photoUrl),
+      online: true,
+      discoverable: true,
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function setPresence(uid, online) {
+  if (!uid || !db) return;
+  try {
+    await Promise.allSettled([
+      updateDoc(doc(db, 'users', uid), { online: !!online, updatedAt: serverTimestamp() }),
+      updateDoc(doc(db, 'directory', uid), { online: !!online, updatedAt: serverTimestamp() }),
+    ]);
+  } catch {
+    // Best effort
+  }
+}
+
+export function observeProfile(uid, onData, onError) {
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (snap.exists()) onData(snap.data());
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function updateProfile(uid, updates) {
+  const displayName = clampStr(updates.displayName, 60, 'مستخدم وصل');
+  const bio = clampStr(updates.bio, 180, '');
+  const payload = {
+    displayName,
+    bio,
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof updates.showLastSeen === 'boolean') payload.showLastSeen = updates.showLastSeen;
+  if (typeof updates.showReadReceipts === 'boolean') payload.showReadReceipts = updates.showReadReceipts;
+  if ([0, 24, 168].includes(updates.defaultDisappearHours)) {
+    payload.defaultDisappearHours = updates.defaultDisappearHours;
+  }
+  await updateDoc(doc(db, 'users', uid), payload);
+  await updateDoc(doc(db, 'directory', uid), {
+    displayName,
+    bio,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export function observeDirectory(onData, onError) {
+  const q = query(collection(db, 'directory'), where('discoverable', '==', true));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '', 'ar'));
+      onData(items);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function observeChats(uid, onData, onError) {
+  const q = query(collection(db, 'chats'), where('memberUids', 'array-contains', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const chats = snap.docs
+        .map((d) => ({ id: d.id, ...d.data(), updatedAtMs: safeTimestampMillis(d.data().updatedAt) }))
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(chats);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function observeChatPrefs(uid, onData, onError) {
+  return onSnapshot(
+    collection(db, 'users', uid, 'chatPrefs'),
+    (snap) => {
+      const prefs = {};
+      snap.docs.forEach((d) => {
+        prefs[d.id] = d.data();
+      });
+      onData(prefs);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function toggleChatPref(uid, chatId, field, currentPrefs = {}) {
+  const prefRef = doc(db, 'users', uid, 'chatPrefs', chatId);
+  const next = {
+    pinned: !!currentPrefs.pinned,
+    muted: !!currentPrefs.muted,
+    archived: !!currentPrefs.archived,
+    unread: !!currentPrefs.unread,
+    updatedAt: serverTimestamp(),
+  };
+  next[field] = !next[field];
+  await setDoc(prefRef, next);
+  return next;
+}
+
+export async function markChatRead(uid, chatId, currentPrefs = {}) {
+  if (!currentPrefs.unread) return;
+  const prefRef = doc(db, 'users', uid, 'chatPrefs', chatId);
+  await setDoc(prefRef, {
+    pinned: !!currentPrefs.pinned,
+    muted: !!currentPrefs.muted,
+    archived: !!currentPrefs.archived,
+    unread: false,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function createDirectChat(me, peer) {
+  const chatId = buildDirectChatId(me.userId, peer.userId);
+  const chatRef = doc(db, 'chats', chatId);
+  const snap = await getDoc(chatRef);
+  if (snap.exists()) {
+    return chatId;
+  }
+  const memberUids = [me.userId, peer.userId].sort();
+  await setDoc(chatRef, {
+    title: clampStr(peer.displayName, 80, 'محادثة وصل'),
+    chatType: 'DIRECT',
+    memberUids,
+    peerName: clampStr(peer.displayName, 60, 'مستخدم وصل'),
+    peerPhotoUrl: clampStr(peer.photoUrl, 500, ''),
+    createdBy: me.userId,
+    lastMessageText: 'بدأت المحادثة عبر وصل للويب',
+    lastMessageSenderId: me.userId,
+    pinnedMessageId: '',
+    pinnedMessageText: '',
+    disappearHours: [0, 24, 168].includes(me.defaultDisappearHours) ? me.defaultDisappearHours : 0,
+    accentIndex: Math.abs(chatId.length) % 6,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return chatId;
+}
+
+export async function createGroupChat(me, title, memberUidsInput) {
+  const chatId = makeId('grp');
+  const uniqueMembers = Array.from(new Set([me.userId, ...memberUidsInput])).slice(0, 20);
+  await setDoc(doc(db, 'chats', chatId), {
+    title: clampStr(title, 80, 'مجموعة وصل'),
+    chatType: 'GROUP',
+    memberUids: uniqueMembers,
+    peerName: '',
+    peerPhotoUrl: '',
+    createdBy: me.userId,
+    lastMessageText: `تم إنشاء المجموعة بواسطة ${clampStr(me.displayName, 30, 'عضو')}`,
+    lastMessageSenderId: me.userId,
+    pinnedMessageId: '',
+    pinnedMessageText: '',
+    disappearHours: [0, 24, 168].includes(me.defaultDisappearHours) ? me.defaultDisappearHours : 0,
+    accentIndex: Math.floor(Math.random() * 6),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return chatId;
+}
+
+export async function updateDisappearTimer(chatId, hours) {
+  const valid = [0, 24, 168].includes(hours) ? hours : 0;
+  await updateDoc(doc(db, 'chats', chatId), {
+    disappearHours: valid,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export function observeMessages(uid, chatId, onData, onError) {
+  const q = query(
+    collection(db, 'chats', chatId, 'messages'),
+    where('memberUids', 'array-contains', uid)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const msgs = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...d.data(),
+          createdAtMs: safeTimestampMillis(d.data().createdAt),
+        }))
+        .sort((a, b) => a.createdAtMs - b.createdAtMs);
+      onData(msgs);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+function buildPreviewText(messageType, text, extra = {}) {
+  switch (messageType) {
+    case 'VOICE':
+      return `🎙️ رسالة صوتية (${extra.voiceDurationSec || 0} ث)`;
+    case 'PDF':
+      return `📄 ${clampStr(extra.fileName, 100, 'ملف PDF')}`;
+    case 'LOCATION':
+      return `📍 ${clampStr(text.split('\n')[0], 100, 'موقع مشترك')}`;
+    case 'POLL':
+      return `📊 تصويت: ${clampStr(text, 100, '')}`;
+    case 'CHECKLIST':
+      return `☑️ قائمة مهام: ${clampStr(text, 100, '')}`;
+    case 'EVENT':
+      return `📅 موعد: ${clampStr(text.split('\n')[0], 100, '')}`;
+    default:
+      return clampStr(text, 280, '');
+  }
+}
+
+export async function sendMessage({ chat, me, messageType = 'TEXT', text = '', replyTo = null, extra = {} }) {
+  const messageId = makeId('msg');
+  const cleanText = clampStr(text, 1500, '');
+  const payload = {
+    chatId: chat.id,
+    senderId: me.userId,
+    senderName: clampStr(me.displayName, 60, 'مستخدم وصل'),
+    memberUids: chat.memberUids,
+    messageType,
+    text: cleanText,
+    replyToId: replyTo ? clampStr(replyTo.id, 128, '') : '',
+    replyToSender: replyTo ? clampStr(replyTo.senderName, 60, '') : '',
+    replyToText: replyTo ? clampStr(replyTo.text, 200, '') : '',
+    reactions: {},
+    pinned: false,
+    edited: false,
+    deleted: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (messageType === 'POLL' && Array.isArray(extra.pollOptions)) {
+    payload.pollOptions = extra.pollOptions.map((o) => clampStr(o, 80, '')).filter(Boolean).slice(0, 4);
+    payload.pollVotes = {};
+  }
+  if (messageType === 'CHECKLIST' && Array.isArray(extra.checklistItems)) {
+    payload.checklistItems = extra.checklistItems.map((o) => clampStr(o, 120, '')).filter(Boolean).slice(0, 8);
+    payload.checklistDone = [];
+  }
+
+  await setDoc(doc(db, 'chats', chat.id, 'messages', messageId), payload);
+  await updateDoc(doc(db, 'chats', chat.id), {
+    lastMessageText: clampStr(buildPreviewText(messageType, cleanText, extra), 300, 'رسالة جديدة'),
+    lastMessageSenderId: me.userId,
+    updatedAt: serverTimestamp(),
+  });
+  return messageId;
+}
+
+export async function sendChunkedFileMessage({
+  chat,
+  me,
+  messageType,
+  bytes,
+  fileName,
+  text = '',
+  voiceDurationSec = 0,
+  replyTo = null,
+  onProgress = null,
+}) {
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
+    throw new Error('الملف فارغ.');
+  }
+  if (bytes.length > MAX_FILE_BYTES) {
+    throw new Error('الحد الأقصى لحجم الملف أو الصوت هو 3.5 ميجابايت.');
+  }
+
+  const messageId = makeId(messageType === 'VOICE' ? 'aud' : 'pdf');
+  const chunkCount = Math.ceil(bytes.length / CHUNK_RAW_BYTES);
+  if (chunkCount > 7) {
+    throw new Error('حجم الملف يتجاوز الحد المسموح به.');
+  }
+
+  for (let i = 0; i < chunkCount; i += 1) {
+    const start = i * CHUNK_RAW_BYTES;
+    const end = Math.min(start + CHUNK_RAW_BYTES, bytes.length);
+    const slice = bytes.subarray(start, end);
+    const dataBase64 = bytesToBase64(slice);
+    const chunkId = `chunk_${i}`;
+    await setDoc(doc(db, 'chats', chat.id, 'messages', messageId, 'fileChunks', chunkId), {
+      chatId: chat.id,
+      messageId,
+      senderId: me.userId,
+      memberUids: chat.memberUids,
+      chunkIndex: i,
+      dataBase64,
+      createdAt: serverTimestamp(),
+    });
+    onProgress?.(i + 1, chunkCount);
+  }
+
+  const safeName = clampStr(fileName, 160, messageType === 'VOICE' ? 'voice.webm' : 'document.pdf');
+  const payload = {
+    chatId: chat.id,
+    senderId: me.userId,
+    senderName: clampStr(me.displayName, 60, 'مستخدم وصل'),
+    memberUids: chat.memberUids,
+    messageType,
+    text: clampStr(text, 1500, ''),
+    replyToId: replyTo ? clampStr(replyTo.id, 128, '') : '',
+    replyToSender: replyTo ? clampStr(replyTo.senderName, 60, '') : '',
+    replyToText: replyTo ? clampStr(replyTo.text, 200, '') : '',
+    fileName: safeName,
+    fileSizeBytes: bytes.length,
+    fileChunkCount: chunkCount,
+    localFilePath: '',
+    reactions: {},
+    pinned: false,
+    edited: false,
+    deleted: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (messageType === 'VOICE') {
+    payload.voiceDurationSec = Math.max(1, Math.min(600, Math.round(voiceDurationSec || 1)));
+    payload.localAudioPath = '';
+  }
+
+  await setDoc(doc(db, 'chats', chat.id, 'messages', messageId), payload);
+  await updateDoc(doc(db, 'chats', chat.id), {
+    lastMessageText: clampStr(
+      buildPreviewText(messageType, text, { fileName: safeName, voiceDurationSec: payload.voiceDurationSec }),
+      300,
+      'مرفق جديد'
+    ),
+    lastMessageSenderId: me.userId,
+    updatedAt: serverTimestamp(),
+  });
+  return messageId;
+}
+
+export async function downloadFileChunks(uid, chatId, messageId) {
+  const q = query(
+    collection(db, 'chats', chatId, 'messages', messageId, 'fileChunks'),
+    where('memberUids', 'array-contains', uid)
+  );
+  const snap = await getDocs(q);
+  if (snap.empty) {
+    throw new Error('لم يتم العثور على بيانات الملف على الخادم.');
+  }
+  const chunks = snap.docs
+    .map((d) => d.data())
+    .sort((a, b) => (a.chunkIndex || 0) - (b.chunkIndex || 0));
+
+  const decodedParts = chunks.map((c) => base64ToBytes(c.dataBase64));
+  const totalLen = decodedParts.reduce((acc, part) => acc + part.length, 0);
+  const combined = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const part of decodedParts) {
+    combined.set(part, offset);
+    offset += part.length;
+  }
+  return combined;
+}
+
+export async function toggleReaction(chatId, message, uid, emoji) {
+  const next = { ...(message.reactions || {}) };
+  if (next[uid] === emoji) {
+    delete next[uid];
+  } else {
+    next[uid] = emoji;
+  }
+  await updateDoc(doc(db, 'chats', chatId, 'messages', message.id), {
+    reactions: next,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function votePoll(chatId, message, uid, optionIndex) {
+  const next = { ...(message.pollVotes || {}) };
+  next[uid] = String(optionIndex);
+  await updateDoc(doc(db, 'chats', chatId, 'messages', message.id), {
+    pollVotes: next,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function toggleChecklistItem(chatId, message, itemIndex) {
+  const key = String(itemIndex);
+  const current = new Set(Array.isArray(message.checklistDone) ? message.checklistDone : []);
+  if (current.has(key)) current.delete(key);
+  else current.add(key);
+  await updateDoc(doc(db, 'chats', chatId, 'messages', message.id), {
+    checklistDone: Array.from(current).slice(0, 8),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function togglePinMessage(chatId, message) {
+  const nextPinned = !message.pinned;
+  await updateDoc(doc(db, 'chats', chatId, 'messages', message.id), {
+    pinned: nextPinned,
+    updatedAt: serverTimestamp(),
+  });
+  await updateDoc(doc(db, 'chats', chatId), {
+    pinnedMessageId: nextPinned ? message.id : '',
+    pinnedMessageText: nextPinned ? clampStr(message.text || message.fileName || 'رسالة مثبتة', 200, '') : '',
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function editMessage(chatId, messageId, newText) {
+  await updateDoc(doc(db, 'chats', chatId, 'messages', messageId), {
+    text: clampStr(newText, 1500, ''),
+    edited: true,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function softDeleteMessage(chatId, messageId) {
+  await updateDoc(doc(db, 'chats', chatId, 'messages', messageId), {
+    text: 'تم حذف هذه الرسالة',
+    deleted: true,
+    pinned: false,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export function observeStatuses(onData, onError) {
+  const q = query(collection(db, 'statuses'), where('visible', '==', true));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...d.data(),
+          createdAtMs: safeTimestampMillis(d.data().createdAt),
+        }))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(items);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function postStatus(me, caption, paletteIndex = 0) {
+  const statusId = makeId('st');
+  await setDoc(doc(db, 'statuses', statusId), {
+    authorId: me.userId,
+    authorName: clampStr(me.displayName, 60, 'مستخدم وصل'),
+    authorPhotoUrl: clampStr(me.photoUrl, 500, ''),
+    caption: clampStr(caption, 280, ''),
+    paletteIndex: Math.max(0, Math.min(5, paletteIndex)),
+    visible: true,
+    likedBy: [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function toggleStatusLike(status, uid) {
+  const current = new Set(Array.isArray(status.likedBy) ? status.likedBy : []);
+  if (current.has(uid)) current.delete(uid);
+  else current.add(uid);
+  await updateDoc(doc(db, 'statuses', status.id), {
+    likedBy: Array.from(current).slice(0, 100),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteStatus(statusId) {
+  await deleteDoc(doc(db, 'statuses', statusId));
+}
+
+// ---- WebRTC Live Calls Signaling ----
+export function observeIncomingCalls(uid, onData, onError) {
+  const q = query(collection(db, 'liveCalls'), where('memberUids', 'array-contains', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const calls = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...d.data(),
+          createdAtMs: safeTimestampMillis(d.data().createdAt),
+        }))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(calls);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function observeLiveCall(callId, onData, onError) {
+  return onSnapshot(
+    doc(db, 'liveCalls', callId),
+    (snap) => {
+      if (snap.exists()) onData({ id: snap.id, ...snap.data() });
+      else onData(null);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function observeIceCandidates(uid, callId, onAdded, onError) {
+  const q = query(
+    collection(db, 'liveCalls', callId, 'candidates'),
+    where('memberUids', 'array-contains', uid)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      snap.docChanges().forEach((change) => {
+        if (change.type === 'added') {
+          onAdded(change.doc.id, change.doc.data());
+        }
+      });
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function createLiveCall({ callId: providedCallId, me, callee, offerSdp }) {
+  const callId = providedCallId || makeId('call');
+  const memberUids = [me.userId, callee.userId];
+  await setDoc(doc(db, 'liveCalls', callId), {
+    callId,
+    callerId: me.userId,
+    callerName: clampStr(me.displayName, 60, 'مستخدم وصل'),
+    callerPhotoUrl: clampStr(me.photoUrl, 500, ''),
+    calleeId: callee.userId,
+    calleeName: clampStr(callee.displayName, 60, 'مستخدم وصل'),
+    calleePhotoUrl: clampStr(callee.photoUrl, 500, ''),
+    memberUids,
+    callType: 'AUDIO',
+    status: 'RINGING',
+    offerSdp: String(offerSdp || '').slice(0, 30000),
+    answerSdp: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return callId;
+}
+
+export async function updateLiveCall(callId, fields) {
+  const allowed = { updatedAt: serverTimestamp() };
+  if (fields.status) allowed.status = fields.status;
+  if (typeof fields.offerSdp === 'string') allowed.offerSdp = fields.offerSdp.slice(0, 30000);
+  if (typeof fields.answerSdp === 'string') allowed.answerSdp = fields.answerSdp.slice(0, 30000);
+  await updateDoc(doc(db, 'liveCalls', callId), allowed);
+}
+
+export async function sendIceCandidate(callId, senderId, memberUids, candidate) {
+  if (!candidate || !candidate.candidate) return;
+  const candidateId = makeId('ice');
+  await setDoc(doc(db, 'liveCalls', callId, 'candidates', candidateId), {
+    callId,
+    senderId,
+    memberUids,
+    sdpMid: String(candidate.sdpMid ?? '0').slice(0, 64),
+    sdpMLineIndex: Math.max(0, Math.min(16, Number(candidate.sdpMLineIndex ?? 0))),
+    sdp: String(candidate.candidate).slice(0, 2000),
+    createdAt: serverTimestamp(),
+  });
+}

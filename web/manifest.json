@@ -1,0 +1,11 @@
+{
+  "name": "وصل Wasl — للويب",
+  "short_name": "وصل Wasl",
+  "start_url": "./",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#08332D",
+  "theme_color": "#0D4F46",
+  "description": "نسخة الويب وسطح المكتب لتطبيق وصل — متزامنة مع نفس قاعدة البيانات."
+}

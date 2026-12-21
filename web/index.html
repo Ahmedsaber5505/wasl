@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>وصل Wasl — للويب وسطح المكتب</title>
+  <meta name="description" content="تطبيق وصل للويب — جميع محادثاتك ورسائلك الصوتية وملفات PDF والمكالمات متزامنة لحظياً مع هاتفك." />
+  <meta name="theme-color" content="#0D4F46" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./config.js" onerror="window.__WASL_CONFIG_MISSING__ = true;"></script>
+</head>
+<body class="theme-light wallpaper-arabesque">
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Auth View -->
+  <section id="auth-view" class="auth-screen">
+    <div class="auth-bg-pattern"></div>
+    <div class="auth-card">
+      <div class="brand-emblem" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
+          <path d="M26 18c-8 0-14 6-14 14s6 14 14 14h6" stroke="currentColor" stroke-width="5.5" stroke-linecap="round"/>
+          <path d="M38 46c8 0 14-6 14-14s-6-14-14-14h-6" stroke="#E2B857" stroke-width="5.5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <h1 class="auth-title">وصل <span class="brand-en">Wasl</span></h1>
+      <p class="auth-subtitle">نسخة الويب وسطح المكتب — متزامنة لحظياً مع تطبيق أندرويد بنفس حسابك وقاعدة البيانات</p>
+
+      <div class="auth-features">
+        <div class="auth-feature"><span>💬</span><span>دردشات ومجموعات فورية</span></div>
+        <div class="auth-feature"><span>🎙️</span><span>رسائل صوتية وملفات PDF</span></div>
+        <div class="auth-feature"><span>📞</span><span>مكالمات صوتية مباشرة</span></div>
+        <div class="auth-feature"><span>📍</span><span>مشاركة المواقع من الخرائط</span></div>
+      </div>
+
+      <button id="google-signin-btn" class="btn-google" type="button">
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+          <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+          <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+          <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+        </svg>
+        <span>تسجيل الدخول بحساب Google</span>
+      </button>
+
+      <p id="auth-error" class="auth-error hidden"></p>
+      <div class="auth-hint">
+        استخدم نفس حساب Google المسجّل في تطبيق وصل على هاتفك لتظهر جميع محادثاتك فوراً.
+      </div>
+    </div>
+  </section>
+
+  <!-- Main App Shell (WhatsApp Web Layout) -->
+  <main id="app-view" class="app-shell hidden">
+    <!-- Sidebar (Right in RTL) -->
+    <aside class="sidebar">
+      <header class="sidebar-header">
+        <div class="user-summary" id="open-settings-trigger" title="الإعدادات والملف الشخصي">
+          <div id="me-avatar" class="avatar avatar-sm">و</div>
+          <div class="user-meta">
+            <div id="me-name" class="user-name">مستخدم وصل</div>
+            <div class="user-status">متصل • وصل للويب</div>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="btn-tab-chats" class="icon-btn active" title="الدردشات" aria-label="الدردشات">💬</button>
+          <button id="btn-tab-statuses" class="icon-btn" title="الحالات" aria-label="الحالات">✨</button>
+          <button id="btn-new-chat" class="icon-btn" title="محادثة أو مجموعة جديدة" aria-label="محادثة جديدة">➕</button>
+          <button id="btn-theme-toggle" class="icon-btn" title="تبديل المظهر" aria-label="تبديل المظهر">🌙</button>
+          <button id="btn-settings" class="icon-btn" title="الإعدادات" aria-label="الإعدادات">⚙️</button>
+        </div>
+      </header>
+
+      <!-- Chats Panel -->
+      <div id="sidebar-chats-panel" class="sidebar-panel">
+        <div class="search-bar">
+          <input id="search-input" type="search" placeholder="ابحث في المحادثات…" autocomplete="off" />
+        </div>
+        <div class="filter-chips" id="filter-chips">
+          <button class="chip active" data-filter="ALL" type="button">الكل</button>
+          <button class="chip" data-filter="PINNED" type="button">المثبّتة</button>
+          <button class="chip" data-filter="GROUPS" type="button">المجموعات</button>
+          <button class="chip" data-filter="DISAPPEARING" type="button">المؤقتة</button>
+        </div>
+        <div id="chats-list" class="scroll-list">
+          <div class="empty-state">جارٍ تحميل محادثاتك…</div>
+        </div>
+      </div>
+
+      <!-- Statuses Panel -->
+      <div id="sidebar-statuses-panel" class="sidebar-panel hidden">
+        <div class="status-composer">
+          <textarea id="status-input" maxlength="280" rows="2" placeholder="شارك حالتك مع أصدقائك على وصل…"></textarea>
+          <div class="status-composer-row">
+            <div class="palette-dots" id="status-palette"></div>
+            <button id="btn-post-status" class="btn-primary btn-sm" type="button">نشر الحالة</button>
+          </div>
+        </div>
+        <div id="statuses-list" class="scroll-list">
+          <div class="empty-state">لا توجد حالات بعد</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Area (Left in RTL) -->
+    <section class="chat-pane" id="chat-pane">
+      <!-- Empty Welcome State -->
+      <div id="chat-empty-state" class="chat-welcome">
+        <div class="brand-emblem brand-emblem-lg" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="58" height="58" fill="none">
+            <path d="M26 18c-8 0-14 6-14 14s6 14 14 14h6" stroke="currentColor" stroke-width="5.5" stroke-linecap="round"/>
+            <path d="M38 46c8 0 14-6 14-14s-6-14-14-14h-6" stroke="#E2B857" stroke-width="5.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2>وصل للويب</h2>
+        <p>اختر محادثة من القائمة لبدء المراسلة، إرسال الملفات والمقاطع الصوتية، أو إجراء مكالمة صوتية مباشرة مع هاتفك.</p>
+      </div>
+
+      <!-- Active Chat Room -->
+      <div id="chat-room" class="chat-room hidden">
+        <header class="chat-header">
+          <button id="btn-back-mobile" class="icon-btn mobile-only" title="رجوع" aria-label="رجوع">→</button>
+          <div id="active-chat-avatar" class="avatar avatar-sm">م</div>
+          <div class="chat-header-info">
+            <div id="active-chat-title" class="chat-title">المحادثة</div>
+            <div id="active-chat-subtitle" class="chat-subtitle">متصل الآن</div>
+          </div>
+          <div class="header-actions">
+            <button id="btn-call-peer" class="icon-btn hidden" title="مكالمة صوتية مباشرة" aria-label="مكالمة صوتية">📞</button>
+            <button id="btn-pin-toggle" class="icon-btn" title="تثبيت/إلغاء تثبيت المحادثة" aria-label="تثبيت المحادثة">📌</button>
+            <button id="btn-mute-toggle" class="icon-btn" title="كتم/تشغيل الإشعارات" aria-label="كتم الإشعارات">🔔</button>
+            <button id="btn-disappear-menu" class="icon-btn" title="الرسائل المؤقتة" aria-label="الرسائل المؤقتة">⏱️</button>
+          </div>
+        </header>
+
+        <div id="pinned-banner" class="pinned-banner hidden">
+          <span>📌</span>
+          <span id="pinned-banner-text" class="pinned-text"></span>
+        </div>
+
+        <div id="messages-area" class="messages-area">
+          <div id="messages-list" class="messages-list"></div>
+        </div>
+
+        <div id="upload-banner" class="upload-banner hidden">
+          <span class="spinner"></span>
+          <span id="upload-banner-text">جارٍ الرفع والإرسال…</span>
+        </div>
+
+        <div id="reply-edit-bar" class="reply-bar hidden">
+          <div class="reply-bar-accent"></div>
+          <div class="reply-bar-content">
+            <div id="reply-bar-title" class="reply-bar-title"></div>
+            <div id="reply-bar-text" class="reply-bar-text"></div>
+          </div>
+          <button id="btn-cancel-reply" class="icon-btn" type="button" title="إلغاء">✖</button>
+        </div>
+
+        <footer class="composer">
+          <div id="composer-normal" class="composer-row">
+            <div class="attach-wrapper">
+              <button id="btn-attach" class="icon-btn" type="button" title="إرفاق" aria-label="إرفاق">➕</button>
+              <div id="attach-menu" class="attach-menu hidden">
+                <button type="button" data-attach="pdf"><span>📄</span><span>ملف PDF</span></button>
+                <button type="button" data-attach="location"><span>📍</span><span>موقعي من الخرائط</span></button>
+                <button type="button" data-attach="poll"><span>📊</span><span>تصويت حي</span></button>
+                <button type="button" data-attach="checklist"><span>☑️</span><span>قائمة مهام</span></button>
+                <button type="button" data-attach="event"><span>📅</span><span>موعد وتذكير</span></button>
+              </div>
+              <input id="pdf-file-input" type="file" accept="application/pdf" class="hidden" />
+            </div>
+
+            <textarea id="message-input" rows="1" maxlength="1500" placeholder="اكتب رسالة… (Enter للإرسال)"></textarea>
+
+            <button id="btn-record-voice" class="icon-btn mic-btn" type="button" title="تسجيل رسالة صوتية" aria-label="تسجيل صوتي">🎙️</button>
+            <button id="btn-send-message" class="btn-send hidden" type="button" title="إرسال" aria-label="إرسال">➤</button>
+          </div>
+
+          <div id="composer-recording" class="composer-row recording-row hidden">
+            <button id="btn-cancel-record" class="icon-btn danger" type="button" title="إلغاء التسجيل">🗑️</button>
+            <div class="recording-pill">
+              <span class="rec-dot"></span>
+              <span>جارٍ التسجيل… <strong id="record-timer">00:00</strong></span>
+            </div>
+            <button id="btn-stop-send-record" class="btn-send" type="button" title="إرسال التسجيل">⏹</button>
+          </div>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Backdrop -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-card" class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="modal-title">عنوان</h3>
+        <button id="modal-close" class="icon-btn" type="button" aria-label="إغلاق">✖</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Incoming Call Overlay -->
+  <div id="incoming-call-overlay" class="call-overlay hidden">
+    <div class="call-box">
+      <div class="call-label">مكالمة صوتية واردة…</div>
+      <div class="pulse-ring">
+        <div id="incoming-caller-avatar" class="avatar avatar-xl">م</div>
+      </div>
+      <h2 id="incoming-caller-name" class="call-peer-name">مستخدم وصل</h2>
+      <div class="call-buttons">
+        <button id="btn-decline-call" class="call-btn decline" type="button" title="رفض">✕</button>
+        <button id="btn-accept-call" class="call-btn accept" type="button" title="رد">📞</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active Call Overlay -->
+  <div id="active-call-overlay" class="call-overlay hidden">
+    <div class="call-box">
+      <div class="call-label">مكالمة صوتية وصل</div>
+      <div id="active-call-avatar" class="avatar avatar-xl">م</div>
+      <h2 id="active-call-peer-name" class="call-peer-name">مستخدم وصل</h2>
+      <div id="active-call-status" class="call-status">جارٍ الاتصال…</div>
+      <div class="call-buttons">
+        <button id="btn-toggle-mute" class="call-btn secondary" type="button" title="كتم الميكروفون">🎤</button>
+        <button id="btn-end-call" class="call-btn decline" type="button" title="إنهاء المكالمة">✕</button>
+      </div>
+    </div>
+    <audio id="remote-audio" autoplay playsinline></audio>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
