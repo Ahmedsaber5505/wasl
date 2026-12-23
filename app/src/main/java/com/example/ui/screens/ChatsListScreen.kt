@@ -473,7 +473,7 @@ private fun ChatRowCard(
                 photoUrl = item.chat.peerPhotoUrl,
                 size = 54.dp,
                 accentIndex = item.chat.accentIndex.toInt(),
-                showOnline = item.chat.typeEnum == ChatType.DIRECT,
+                showOnline = item.chat.typeEnum == ChatType.DIRECT && item.peerOnline,
                 chatType = item.chat.typeEnum,
             )
 

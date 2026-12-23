@@ -43,7 +43,7 @@ data class UserProfile(
     val photoUrl: String = "",
     val phoneNumber: String = "",
     val phoneHash: String = "",
-    val online: Boolean = true,
+    val online: Boolean = false,
     val showLastSeen: Boolean = true,
     val showReadReceipts: Boolean = true,
     val defaultDisappearHours: Long = 0L,
@@ -60,7 +60,7 @@ data class DirectoryEntry(
     val handle: String = "",
     val bio: String = "",
     val photoUrl: String = "",
-    val online: Boolean = true,
+    val online: Boolean = false,
     val discoverable: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -166,7 +166,56 @@ data class CallLogEntry(
 data class ChatListItem(
     val chat: ChatThread,
     val pref: ChatPref = ChatPref(),
+    val peerOnline: Boolean = false,
+    val peerLastSeen: Timestamp? = null,
 )
+
+object PresenceUtils {
+    const val PRESENCE_TTL_MS = 120_000L
+    const val HEARTBEAT_INTERVAL_MS = 45_000L
+
+    fun isOnlineNow(
+        online: Boolean,
+        updatedAt: Timestamp?,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!online || updatedAt == null) return false
+        val updatedMillis = updatedAt.seconds * 1000L + updatedAt.nanoseconds / 1_000_000L
+        return (nowMillis - updatedMillis) in -60_000L..PRESENCE_TTL_MS
+    }
+
+    fun formatStatusLabel(
+        online: Boolean,
+        updatedAt: Timestamp?,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): String {
+        if (isOnlineNow(online, updatedAt, nowMillis)) return "متصل الآن"
+        if (updatedAt == null) return "غير متصل"
+        val updatedMillis = updatedAt.seconds * 1000L + updatedAt.nanoseconds / 1_000_000L
+        val diffMs = (nowMillis - updatedMillis).coerceAtLeast(0L)
+        val diffMin = diffMs / 60_000L
+        return when {
+            diffMin < 2L -> "آخر ظهور الآن"
+            diffMin < 60L -> "آخر ظهور منذ $diffMin د"
+            diffMin < 24L * 60L -> {
+                val calNow = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+                val calSeen = java.util.Calendar.getInstance().apply { timeInMillis = updatedMillis }
+                val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(calSeen.time)
+                if (calNow.get(java.util.Calendar.DAY_OF_YEAR) == calSeen.get(java.util.Calendar.DAY_OF_YEAR)) {
+                    "آخر ظهور اليوم $timeStr"
+                } else {
+                    "آخر ظهور أمس $timeStr"
+                }
+            }
+            diffMin < 48L * 60L -> "آخر ظهور أمس"
+            else -> {
+                val dateStr = java.text.SimpleDateFormat("d/M", java.util.Locale.US)
+                    .format(java.util.Date(updatedMillis))
+                "آخر ظهور $dateStr"
+            }
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

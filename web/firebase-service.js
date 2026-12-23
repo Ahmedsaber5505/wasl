@@ -675,10 +675,27 @@ export async function getDirectoryEntry(uid) {
   try {
     const snap = await getDoc(doc(db, 'directory', uid));
     if (!snap.exists()) return null;
-    return { id: snap.id, ...snap.data() };
+    const data = snap.data();
+    return { id: snap.id, ...data, updatedAtMs: safeTimestampMillis(data.updatedAt) };
   } catch {
     return null;
   }
+}
+
+export function observeDirectoryEntry(uid, onData) {
+  if (!uid || !db) return () => {};
+  return onSnapshot(
+    doc(db, 'directory', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data();
+      onData({ id: snap.id, ...data, updatedAtMs: safeTimestampMillis(data.updatedAt) });
+    },
+    () => onData(null)
+  );
 }
 
 export function observeChats(uid, onData, onError) {

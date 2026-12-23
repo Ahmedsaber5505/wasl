@@ -11,6 +11,7 @@ import {
   lookupAndAddContact,
   removeContact,
   getDirectoryEntry,
+  observeDirectoryEntry,
   observeChats,
   observeChatPrefs,
   toggleChatPref,
@@ -84,6 +85,9 @@ const state = {
   lastSeenChatUpdated: new Map(),
   blobUrlCache: new Map(),
   unsubs: [],
+  peerUnsubs: new Map(),
+  heartbeatTimer: null,
+  presenceTickTimer: null,
   unsubMessages: null,
   mediaRecorder: null,
   recordChunks: [],
@@ -91,6 +95,10 @@ const state = {
   recordTimerId: null,
   recordCancelled: false,
 };
+
+const PRESENCE_TTL_MS = 120_000;
+const HEARTBEAT_INTERVAL_MS = 45_000;
+const MAX_LIVE_PEER_OBSERVERS = 30;
 
 let callController = null;
 let chimeCtx = null;
@@ -274,33 +282,71 @@ function requestDesktopNotificationPermission() {
   }
 }
 
+// ---- Presence freshness helpers (matches Android PresenceUtils) ----
+function isPeerOnlineNow(peer) {
+  if (!peer || !peer.online || !peer.updatedAtMs) return false;
+  const diff = Date.now() - Number(peer.updatedAtMs);
+  return diff >= -60_000 && diff <= PRESENCE_TTL_MS;
+}
+
+function formatPeerStatusLabel(peer) {
+  if (isPeerOnlineNow(peer)) return 'متصل الآن';
+  if (!peer || !peer.updatedAtMs) return 'غير متصل';
+  const diffMs = Math.max(0, Date.now() - Number(peer.updatedAtMs));
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 2) return 'آخر ظهور الآن';
+  if (diffMin < 60) return `آخر ظهور منذ ${diffMin} د`;
+  const d = new Date(Number(peer.updatedAtMs));
+  const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (diffMin < 24 * 60) {
+    const now = new Date();
+    return now.toDateString() === d.toDateString()
+      ? `آخر ظهور اليوم ${timeStr}`
+      : `آخر ظهور أمس ${timeStr}`;
+  }
+  if (diffMin < 48 * 60) return 'آخر ظهور أمس';
+  return `آخر ظهور ${d.getDate()}/${d.getMonth() + 1}`;
+}
+
 // ---- Peer resolution (matches Android WaslViewModel) ----
 function ensureChatPeerLoaded(peerUid) {
-  if (!peerUid || state.directoryMap.has(peerUid) || state.chatPeersMap.has(peerUid)) return;
-  if (state.requestedPeerUids.has(peerUid)) return;
+  if (!peerUid || (state.me && peerUid === state.me.userId)) return;
+  if (state.peerUnsubs.has(peerUid) || state.requestedPeerUids.has(peerUid)) return;
   state.requestedPeerUids.add(peerUid);
-  getDirectoryEntry(peerUid).then((entry) => {
+
+  if (state.peerUnsubs.size >= MAX_LIVE_PEER_OBSERVERS) {
+    getDirectoryEntry(peerUid).then((entry) => {
+      if (!entry) return;
+      state.chatPeersMap.set(peerUid, entry);
+      renderChatsList();
+      updateActiveChatHeader();
+    });
+    return;
+  }
+
+  const unsub = observeDirectoryEntry(peerUid, (entry) => {
     if (!entry) return;
     state.chatPeersMap.set(peerUid, entry);
     renderChatsList();
     updateActiveChatHeader();
   });
+  state.peerUnsubs.set(peerUid, unsub);
 }
 
 function resolveChatDisplay(chat) {
-  if (!chat) return { title: 'محادثة', photoUrl: '', peerUid: null, peerOnline: false };
+  if (!chat) return { title: 'محادثة', photoUrl: '', peerUid: null, peerOnline: false, peer: null };
   if (chat.chatType === 'DIRECT' && state.me) {
     const peerUid = (chat.memberUids || []).find((uid) => uid !== state.me.userId) || null;
-    const peer = peerUid ? state.directoryMap.get(peerUid) || state.chatPeersMap.get(peerUid) : null;
-    if (!peer && peerUid) {
+    if (peerUid) {
       ensureChatPeerLoaded(peerUid);
     }
+    const peer = peerUid ? state.chatPeersMap.get(peerUid) || state.directoryMap.get(peerUid) : null;
     const createdByOther = chat.createdBy && chat.createdBy !== state.me.userId;
     return {
       title: peer?.displayName || (createdByOther ? 'مستخدم وصل' : chat.peerName || chat.title || 'محادثة'),
       photoUrl: peer?.photoUrl || (createdByOther ? '' : chat.peerPhotoUrl || ''),
       peerUid,
-      peerOnline: !!peer?.online,
+      peerOnline: isPeerOnlineNow(peer),
       peer,
     };
   }
@@ -447,7 +493,7 @@ function updateActiveChatHeader() {
 
   let sub = 'محادثة عبر وصل';
   if (chat.chatType === 'DIRECT') {
-    sub = display.peerOnline ? 'متصل الآن' : 'وصل • متزامن مع الهاتف';
+    sub = formatPeerStatusLabel(display.peer);
   } else if (chat.chatType === 'GROUP') {
     sub = `${(chat.memberUids || []).length} أعضاء`;
   }
@@ -2249,9 +2295,42 @@ function renderStatusesList() {
 }
 
 // ---- Auth & Listeners ----
+function stopPresenceTimers() {
+  if (state.heartbeatTimer) {
+    clearInterval(state.heartbeatTimer);
+    state.heartbeatTimer = null;
+  }
+  if (state.presenceTickTimer) {
+    clearInterval(state.presenceTickTimer);
+    state.presenceTickTimer = null;
+  }
+}
+
+function startPresenceTimers(uid) {
+  stopPresenceTimers();
+  if (!uid) return;
+  if (document.visibilityState === 'visible') {
+    setPresence(uid, true);
+  }
+  state.heartbeatTimer = setInterval(() => {
+    if (state.me && document.visibilityState === 'visible') {
+      setPresence(state.me.userId, true);
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  state.presenceTickTimer = setInterval(() => {
+    if (state.me) {
+      updateActiveChatHeader();
+      renderChatsList();
+    }
+  }, 20_000);
+}
+
 function cleanupSession() {
+  stopPresenceTimers();
   state.unsubs.forEach((fn) => fn?.());
   state.unsubs = [];
+  state.peerUnsubs.forEach((fn) => fn?.());
+  state.peerUnsubs.clear();
   state.unsubMessages?.();
   state.unsubMessages = null;
   callController?.stopListening();
@@ -2290,6 +2369,7 @@ async function startUserSession(user) {
   $('me-name').textContent = state.me.displayName;
   renderAvatar($('me-avatar'), state.me.displayName, state.me.photoUrl);
 
+  startPresenceTimers(user.uid);
   callController.startListening(state.me);
 
   state.unsubs.push(
@@ -2531,6 +2611,13 @@ function bindEvents() {
   $('btn-toggle-mute').addEventListener('click', () => callController.toggleMute());
   $('btn-end-call').addEventListener('click', () => callController.endCall('ENDED'));
 
+  document.addEventListener('visibilitychange', () => {
+    if (!state.me) return;
+    setPresence(state.me.userId, document.visibilityState === 'visible');
+  });
+  window.addEventListener('pagehide', () => {
+    if (state.me) setPresence(state.me.userId, false);
+  });
   window.addEventListener('beforeunload', () => {
     if (state.me) setPresence(state.me.userId, false);
   });

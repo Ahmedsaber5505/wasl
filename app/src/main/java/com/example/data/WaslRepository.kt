@@ -658,6 +658,48 @@ class WaslRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    fun observeDirectoryEntry(userId: String): Flow<DirectoryEntry?> = flow {
+        val uid = requireUserId()
+        if (userId.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val path = "directory/$userId"
+        emitAll(
+            db.collection("directory").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(null)
+                }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    suspend fun setPresence(userId: String, online: Boolean) {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) return
+        val payload = mapOf(
+            "online" to online,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        try {
+            db.collection("users").document(userId).update(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+        try {
+            db.collection("directory").document(userId).update(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
     // ---- Chats & Per-User Prefs ----
 
     fun observeChats(userId: String): Flow<List<ChatThread>> = flow {

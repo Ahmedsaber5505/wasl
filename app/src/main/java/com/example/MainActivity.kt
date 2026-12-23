@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -78,6 +79,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.CallType
 import com.example.data.ThemeMode
 import com.example.data.UiState
+import com.example.data.WaslBackgroundService
 import com.example.data.WaslNotificationHelper
 import com.example.data.WaslPreferences
 import com.example.data.WaslRepository
@@ -111,19 +113,33 @@ private enum class WaslTab(
 }
 
 class MainActivity : ComponentActivity() {
+    private var launchIntent by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WaslNotificationHelper.ensureChannels(applicationContext)
-        val initialChatId = intent?.getStringExtra("chat_id")
+        launchIntent = intent
         setContent {
-            WaslAppRoot(initialChatId = initialChatId)
+            WaslAppRoot(
+                incomingIntent = launchIntent,
+                onIntentConsumed = { launchIntent = null },
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchIntent = intent
     }
 }
 
 @Composable
-private fun WaslAppRoot(initialChatId: String? = null) {
+private fun WaslAppRoot(
+    incomingIntent: Intent? = null,
+    onIntentConsumed: () -> Unit = {},
+) {
     val context = LocalContext.current
     val preferences = remember(context) { WaslPreferences(context.applicationContext) }
     val themeMode by preferences.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.LIGHT)
@@ -152,7 +168,8 @@ private fun WaslAppRoot(initialChatId: String? = null) {
             key(user.uid) {
                 WaslAuthenticatedShell(
                     firebaseUser = user,
-                    initialChatId = initialChatId,
+                    incomingIntent = incomingIntent,
+                    onIntentConsumed = onIntentConsumed,
                     onSignedOut = { currentUser = null },
                 )
             }
@@ -163,7 +180,8 @@ private fun WaslAppRoot(initialChatId: String? = null) {
 @Composable
 private fun WaslAuthenticatedShell(
     firebaseUser: FirebaseUser,
-    initialChatId: String? = null,
+    incomingIntent: Intent? = null,
+    onIntentConsumed: () -> Unit = {},
     onSignedOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -218,13 +236,26 @@ private fun WaslAuthenticatedShell(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> WaslNotificationHelper.isAppInForeground = true
-                Lifecycle.Event.ON_PAUSE -> WaslNotificationHelper.isAppInForeground = false
+                Lifecycle.Event.ON_RESUME -> {
+                    WaslNotificationHelper.isAppInForeground = true
+                    WaslNotificationHelper.cancelIncomingCallNotification(context)
+                    viewModel.startPresenceHeartbeat()
+                    WaslBackgroundService.start(context)
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    WaslNotificationHelper.isAppInForeground = false
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.stopPresenceHeartbeat(markOffline = true)
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopPresenceHeartbeat(markOffline = false)
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -233,9 +264,7 @@ private fun WaslAuthenticatedShell(
 
     LaunchedEffect(Unit) {
         WaslNotificationHelper.ensureChannels(context)
-        if (!initialChatId.isNullOrBlank()) {
-            viewModel.selectChat(initialChatId)
-        }
+        WaslBackgroundService.start(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !WaslNotificationHelper.hasNotificationPermission(context)
         ) {
@@ -280,9 +309,28 @@ private fun WaslAuthenticatedShell(
         }
     }
 
-    val selectedChat = (chatsState as? UiState.Success)?.data
+    LaunchedEffect(incomingIntent) {
+        val intent = incomingIntent ?: return@LaunchedEffect
+        val chatId = intent.getStringExtra(WaslNotificationHelper.EXTRA_CHAT_ID)
+        val callId = intent.getStringExtra(WaslNotificationHelper.EXTRA_CALL_ID)
+        val callAction = intent.getStringExtra(WaslNotificationHelper.EXTRA_CALL_ACTION)
+        if (!chatId.isNullOrBlank()) {
+            viewModel.selectChat(chatId)
+        }
+        if (!callId.isNullOrBlank()) {
+            WaslNotificationHelper.cancelIncomingCallNotification(context, callId)
+            if (callAction == WaslNotificationHelper.ACTION_ACCEPT_CALL) {
+                runWithCallPermission {
+                    viewModel.acceptIncomingCallById(callId)
+                }
+            }
+        }
+        onIntentConsumed()
+    }
+
+    val selectedChatItem = (chatsState as? UiState.Success)?.data
         ?.firstOrNull { it.chat.id == selectedChatId }
-        ?.chat
+    val selectedChat = selectedChatItem?.chat
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (selectedChat != null) {
@@ -297,6 +345,8 @@ private fun WaslAuthenticatedShell(
                         currentUserId = firebaseUser.uid,
                         themeMode = themeMode,
                         wallpaperStyle = wallpaperStyle,
+                        peerOnline = selectedChatItem.peerOnline,
+                        peerLastSeen = selectedChatItem.peerLastSeen,
                         onBack = { viewModel.selectChat(null) },
                         onSendMessage = { type, text, replyTo, duration, audioPath, pollOpts, checklistItems ->
                             viewModel.sendMessage(
@@ -571,6 +621,9 @@ private fun WaslAuthenticatedShell(
                                             )
                                         },
                                         onSignOut = {
+                                            viewModel.stopPresenceHeartbeat(markOffline = true)
+                                            WaslBackgroundService.stop(context)
+                                            WaslNotificationHelper.clearAllNotifications(context)
                                             performSignOut(credentialManager, scope, onSignedOut)
                                         },
                                         currentUserId = firebaseUser.uid,

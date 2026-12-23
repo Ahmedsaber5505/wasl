@@ -110,7 +110,9 @@ import com.example.data.LocationShareHelper
 import com.example.data.MediaFileManager
 import com.example.data.MessageType
 import com.example.data.PdfFileManager
+import com.example.data.PresenceUtils
 import com.example.data.RecordedVoiceClip
+import com.google.firebase.Timestamp
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.VoiceAudioManager
@@ -142,6 +144,8 @@ fun ChatRoomScreen(
     currentUserId: String,
     themeMode: ThemeMode,
     wallpaperStyle: WallpaperStyle,
+    peerOnline: Boolean = false,
+    peerLastSeen: Timestamp? = null,
     onBack: () -> Unit,
     onSendMessage: (
         type: MessageType,
@@ -297,7 +301,7 @@ fun ChatRoomScreen(
                         photoUrl = chat.peerPhotoUrl,
                         size = 42.dp,
                         accentIndex = chat.accentIndex.toInt(),
-                        showOnline = chat.typeEnum == ChatType.DIRECT,
+                        showOnline = chat.typeEnum == ChatType.DIRECT && peerOnline,
                         chatType = chat.typeEnum,
                     )
                     Spacer(Modifier.width(10.dp))
@@ -312,13 +316,16 @@ fun ChatRoomScreen(
                             chat.typeEnum == ChatType.SELF -> "مساحتك السحابية الخاصة"
                             chat.disappearHours > 0L -> "رسائل مؤقتة (${if (chat.disappearHours == 24L) "24 ساعة" else "7 أيام"})"
                             chat.typeEnum == ChatType.GROUP -> "${chat.memberUids.size} مشارك"
-                            else -> "متصل الآن"
+                            else -> PresenceUtils.formatStatusLabel(peerOnline, peerLastSeen)
                         }
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (chat.disappearHours > 0L) AmberTimer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when {
+                                chat.disappearHours > 0L -> AmberTimer
+                                chat.typeEnum == ChatType.DIRECT && peerOnline -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

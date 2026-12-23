@@ -7,6 +7,7 @@ import com.example.data.CallDirection
 import com.example.data.CallType
 import com.example.data.LiveCallSignal
 import com.example.data.LiveCallStatus
+import com.example.data.WaslNotificationHelper
 import com.example.data.WaslRepository
 import com.example.data.WebRtcCallEngine
 import com.example.data.friendlyErrorMessage
@@ -60,7 +61,20 @@ class LiveCallController(
                 .catch { error -> Log.w(TAG, "Incoming calls stream error", error) }
                 .collect { calls ->
                     val next = calls.firstOrNull { it.callId !in handledCallIds }
-                    _incomingCall.value = if (_activeCall.value == null) next else null
+                    val showIncoming = if (_activeCall.value == null) next else null
+                    _incomingCall.value = showIncoming
+                    if (showIncoming != null) {
+                        if (!WaslNotificationHelper.isAppInForeground) {
+                            WaslNotificationHelper.notifyIncomingCall(
+                                context = appContext,
+                                callId = showIncoming.callId,
+                                callerName = showIncoming.callerName,
+                                soundEnabled = true,
+                            )
+                        }
+                    } else {
+                        WaslNotificationHelper.cancelIncomingCallNotification(appContext)
+                    }
                 }
         }
     }
@@ -168,10 +182,31 @@ class LiveCallController(
         }
     }
 
+    fun acceptIncomingCallById(callId: String) {
+        if (callId.isBlank() || _activeCall.value != null) return
+        val currentIncoming = _incomingCall.value
+        if (currentIncoming != null && currentIncoming.callId == callId) {
+            acceptIncomingCall()
+            return
+        }
+        scope.launch {
+            val signal = repository.observeLiveCall(callId)
+                .catch { emit(null) }
+                .firstOrNull { it != null }
+            if (signal != null && signal.calleeId == currentUserId && signal.statusEnum == LiveCallStatus.RINGING) {
+                _incomingCall.value = signal
+                acceptIncomingCall()
+            } else {
+                WaslNotificationHelper.cancelIncomingCallNotification(appContext, callId)
+            }
+        }
+    }
+
     fun acceptIncomingCall() {
         val signal = _incomingCall.value ?: return
         if (_activeCall.value != null) return
 
+        WaslNotificationHelper.cancelIncomingCallNotification(appContext, signal.callId)
         handledCallIds.add(signal.callId)
         addedCandidateIds.clear()
         remoteAnswerApplied = false
@@ -247,6 +282,7 @@ class LiveCallController(
 
     fun declineIncomingCall() {
         val signal = _incomingCall.value ?: return
+        WaslNotificationHelper.cancelIncomingCallNotification(appContext, signal.callId)
         handledCallIds.add(signal.callId)
         _incomingCall.value = null
         scope.launch {
@@ -458,6 +494,7 @@ class LiveCallController(
         engine = null
         _activeCall.value = null
         _incomingCall.value = null
+        WaslNotificationHelper.cancelIncomingCallNotification(appContext)
     }
 
     private companion object {
