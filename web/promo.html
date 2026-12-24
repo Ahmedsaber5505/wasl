@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>العرض الدعائي — وصل Wasl</title>
+  <meta name="description" content="شاهد العرض الدعائي المتحرك لتطبيق وصل Wasl وحمّل اللقطات الدعائية عالية الدقة." />
+  <meta name="theme-color" content="#041A18" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./promo.css" />
+</head>
+<body>
+  <button id="btn-exit-record" class="btn-pill exit-record-btn" type="button">إظهار الأزرار</button>
+
+  <main class="promo-shell">
+    <header class="promo-topbar">
+      <div class="brand-chip">
+        <span>وصل • WASL</span>
+        <span class="muted">العرض الدعائي التفاعلي</span>
+      </div>
+      <div class="topbar-links">
+        <a class="btn-pill" href="./index.html">فتح وصل ويب</a>
+        <a class="btn-pill primary" href="https://github.com/Ahmedsaber5505/wasl/releases/latest/download/wasl-app.apk" target="_blank" rel="noopener">تحميل APK للأندرويد</a>
+      </div>
+    </header>
+
+    <section class="stage-layout" id="stage-layout">
+      <div class="stage-wrapper">
+        <div class="cinema-stage" id="cinema-stage" aria-label="العرض الدعائي لتطبيق وصل">
+          <canvas id="spark-canvas"></canvas>
+          <div class="story-progress" id="story-progress"></div>
+          <div class="stage-watermark">وصل • WASL</div>
+          <div class="stage-timer" id="stage-timer">00:00 / 00:40</div>
+
+          <!-- Scene 1: Hero Reveal -->
+          <article class="scene active" data-duration="5000">
+            <img class="scene-bg" src="./promo-assets/hero.jpg" alt="شعار وصل الفاخر" />
+            <div class="scene-scrim"></div>
+            <div class="scene-content">
+              <div>
+                <span class="scene-eyebrow">الجيل الجديد من المراسلة</span>
+                <h1 class="scene-headline">وصل <span class="gold">• WASL</span></h1>
+                <p class="scene-sub">تواصل أسرع، أذكى، وأكثر خصوصية</p>
+              </div>
+              <div class="scene-widget">
+                <div class="glass-card" style="text-align:center;">
+                  <strong style="color:#f3d58d;">هوية عربية فاخرة</strong>
+                  <div style="font-size:0.80rem;color:rgba(255,255,255,0.78);margin-top:4px;">تجربة RTL متكاملة وسريعة على الهاتف والويب</div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Scene 2: Chats & Smart Filters -->
+          <article class="scene" data-duration="6000">
+            <img class="scene-bg" src="./promo-assets/hero.jpg" alt="واجهة المحادثات الذكية" />
+            <div class="scene-scrim"></div>
+            <div class="scene-content">
+              <div>
+                <span class="scene-eyebrow">واجهة عربية وتنظيم ذكي</span>
+                <h2 class="scene-headline">فلاتر ذكية وحضور <span class="gold">متصل لحظياً</span></h2>
+                <p class="scene-sub">افصل غير المقروءة والمثبتة والمجموعات والمؤقتة بضغطة</p>
+              </div>
+              <div class="scene-widget">
+                <div class="mini-chips">
+                  <span class="mini-chip on">الكل</span>
+                  <span class="mini-chip">غير مقروءة</span>
+                  <span class="mini-chip">مثبّتة</span>
+                  <span class="mini-chip">مؤقتة</span>
+                </div>
+                <div class="glass-card">
+                  <div class="chat-bubble peer">
+                    <span><i class="online-dot"></i>&nbsp;&nbsp;أحمد • متصل الآن</span>
+                    <span style="font-size:0.72rem;color:#2ce5b3;">الآن</span>
+                  </div>
+                  <div class="chat-bubble me" style="margin-top:8px;">
+                    <span>وصلني الملف، ممتاز جداً!</span>
+                    <span style="font-size:0.72rem;color:#f3d58d;">✓✓</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Scene 3: Rich Messaging -->
+          <article class="scene" data-duration="7000">
+            <img class="scene-bg" src="./promo-assets/features.jpg" alt="مزايا الدردشة المتكاملة" />
+            <div class="scene-scrim"></div>
+            <div class="scene-content">
+              <div>
+                <span class="scene-eyebrow">كل أدواتك في مكان واحد</span>
+                <h2 class="scene-headline">دردشة <span class="gold">أكثر من مجرد نص</span></h2>
+                <p class="scene-sub">شارك الوسائط والملفات واتخذ القرارات داخل المحادثة</p>
+              </div>
+              <div class="scene-widget">
+                <div class="feature-grid">
+                  <div class="feature-tile"><span class="ico">🖼️</span><span>صور وفيديو</span></div>
+                  <div class="feature-tile"><span class="ico">📄</span><span>ملفات PDF</span></div>
+                  <div class="feature-tile"><span class="ico">🎙️</span><span>رسائل صوتية</span></div>
+                  <div class="feature-tile"><span class="ico">📊</span><span>تصويتات</span></div>
+                  <div class="feature-tile"><span class="ico">✅</span><span>قوائم مهام</span></div>
+                  <div class="feature-tile"><span class="ico">📍</span><span>مشاركة موقع</span></div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Scene 4: Notifications & Live Calls -->
+          <article class="scene" data-duration="6000">
+            <img class="scene-bg" src="./promo-assets/calls.jpg" alt="المكالمات الصوتية والإشعارات الفورية" />
+            <div class="scene-scrim"></div>
+            <div class="scene-content">
+              <div>
+                <span class="scene-eyebrow">حتى والتطبيق في الخلفية</span>
+                <h2 class="scene-headline">إشعارات ورنين <span class="gold">مكالمات فوري</span></h2>
+                <p class="scene-sub">لا تفوّت رسالة أو مكالمة صوتية مباشرة عبر WebRTC</p>
+              </div>
+              <div class="scene-widget">
+                <div class="glass-card call-card">
+                  <div style="font-weight:800;color:#fff;">مكالمة صوتية واردة…</div>
+                  <div class="call-wave"><i></i><i></i><i></i><i></i><i></i></div>
+                  <div class="call-actions">
+                    <span class="call-btn accept">رد</span>
+                    <span class="call-btn decline">رفض</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Scene 5: Privacy & SHA-256 -->
+          <article class="scene" data-duration="7000">
+            <img class="scene-bg" src="./promo-assets/privacy.jpg" alt="خصوصية مشفّرة ومطابقة آمنة" />
+            <div class="scene-scrim"></div>
+            <div class="scene-content">
+              <div>
+                <span class="scene-eyebrow">أمان وخصوصية بلا تنازلات</span>
+                <h2 class="scene-headline">مطابقة أرقام <span class="gold">مشفّرة SHA-256</span></h2>
+                <p class="scene-sub">جهات اتصال خاصة ورسائل مؤقتة تختفي بعد 24س أو 7 أيام</p>
+              </div>
+              <div class="scene-widget">
+                <div class="glass-card" style="text-align:center;">
+                  <div style="font-size:0.78rem;color:#f3d58d;margin-bottom:6px;">🔐 يتم تحويل الرقم إلى بصمة مشفّرة</div>
+                  <div class="hash-box" id="hash-preview">9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Scene 6: Android + Web Sync -->
+          <article class="scene" data-duration="5000">
+            <img class="scene-bg" src="./promo-assets/privacy.jpg" alt="مزامنة الهاتف مع وصل ويب" />
+            <div class="scene-scrim"></div>
+            <div class="scene-content">
+              <div>
+                <span class="scene-eyebrow">على كل أجهزتك</span>
+                <h2 class="scene-headline">هاتف + كمبيوتر <span class="gold">بمزامنة لحظية</span></h2>
+                <p class="scene-sub">نفس حساب Google ونفس المحادثات فوراً بين أندرويد والويب</p>
+              </div>
+              <div class="scene-widget">
+                <div class="mini-chips">
+                  <span class="mini-chip on">📱 تطبيق أندرويد</span>
+                  <span class="mini-chip on">💻 وصل ويب</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Scene 7: CTA Finale -->
+          <article class="scene" data-duration="4000">
+            <img class="scene-bg" src="./promo-assets/hero.jpg" alt="جرّب تطبيق وصل الآن" />
+            <div class="scene-scrim"></div>
+            <div class="scene-content">
+              <div>
+                <span class="scene-eyebrow">ابدأ الآن مجاناً</span>
+                <h2 class="scene-headline">جرّب <span class="gold">وصل Wasl</span> اليوم</h2>
+                <p class="scene-sub">تواصل أسرع، أذكى، وأكثر خصوصية</p>
+              </div>
+              <div class="scene-widget">
+                <div class="cta-stack">
+                  <a class="btn-pill primary" href="https://github.com/Ahmedsaber5505/wasl/releases/latest/download/wasl-app.apk" target="_blank" rel="noopener">تحميل تطبيق أندرويد</a>
+                  <a class="btn-pill" href="./index.html">فتح وصل ويب</a>
+                  <div class="cta-url">ahmedsaber5505.github.io/wasl</div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="controls-bar">
+          <button id="btn-prev" class="btn-pill" type="button">السابق</button>
+          <button id="btn-play" class="btn-pill primary" type="button">إيقاف مؤقت</button>
+          <button id="btn-next" class="btn-pill" type="button">التالي</button>
+          <button id="btn-restart" class="btn-pill" type="button">إعادة</button>
+          <button id="btn-ratio" class="btn-pill" type="button">مقاس 16:9</button>
+          <button id="btn-sound" class="btn-pill" type="button">مؤثرات صوتية: إيقاف</button>
+          <button id="btn-record" class="btn-pill active" type="button">وضع التصوير النظيف</button>
+        </div>
+      </div>
+
+      <aside class="script-panel">
+        <h2>سيناريو التعليق الصوتي (40 ثانية)</h2>
+        <div class="script-list" id="script-list"></div>
+        <div class="record-tip">
+          <strong>لتصديره كفيديو MP4:</strong> اضغط <strong>«وضع التصوير النظيف»</strong> ثم سجّل الشاشة من جوالك أو الكمبيوتر، أو نزّل الصور بالأسفل وأضفها مباشرة داخل <strong>CapCut / Canva</strong>.
+        </div>
+      </aside>
+    </section>
+
+    <section class="gallery-section">
+      <div class="gallery-head">
+        <div>
+          <h2>اللقطات الدعائية عالية الدقة (مقاس 9:16 لـ CapCut و Reels)</h2>
+          <p>صور أصلية بدون نصوص لتسهيل إضافة تعليقك أو شعاراتك داخل أي تطبيق مونتاج.</p>
+        </div>
+      </div>
+      <div class="gallery-grid">
+        <div class="asset-card">
+          <img src="./promo-assets/hero.jpg" alt="لقطة افتتاحية وصل" loading="lazy" />
+          <div class="asset-footer">
+            <span>1. الافتتاحية والشعار</span>
+            <a class="download-link" href="./promo-assets/hero.jpg" download="wasl-promo-hero.jpg">تحميل</a>
+          </div>
+        </div>
+        <div class="asset-card">
+          <img src="./promo-assets/features.jpg" alt="لقطة المزايا والوسائط" loading="lazy" />
+          <div class="asset-footer">
+            <span>2. المزايا والوسائط</span>
+            <a class="download-link" href="./promo-assets/features.jpg" download="wasl-promo-features.jpg">تحميل</a>
+          </div>
+        </div>
+        <div class="asset-card">
+          <img src="./promo-assets/calls.jpg" alt="لقطة المكالمات والإشعارات" loading="lazy" />
+          <div class="asset-footer">
+            <span>3. المكالمات والرنين</span>
+            <a class="download-link" href="./promo-assets/calls.jpg" download="wasl-promo-calls.jpg">تحميل</a>
+          </div>
+        </div>
+        <div class="asset-card">
+          <img src="./promo-assets/privacy.jpg" alt="لقطة الخصوصية والمزامنة" loading="lazy" />
+          <div class="asset-footer">
+            <span>4. الخصوصية والمزامنة</span>
+            <a class="download-link" href="./promo-assets/privacy.jpg" download="wasl-promo-privacy.jpg">تحميل</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./promo.js"></script>
+</body>
+</html>
