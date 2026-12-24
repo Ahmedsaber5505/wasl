@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -65,11 +66,12 @@ import com.example.ui.theme.Emerald950
 import com.example.ui.theme.Gold300
 import com.example.ui.theme.Gold500
 import com.example.ui.theme.Mint400
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (FirebaseUser) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,16 +79,27 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var autoSignInAttempted by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        if (autoSignInAttempted || isLoading) return@LaunchedEffect
         // Let the first frame and window SurfaceSyncGroup commit before launching CredentialManager IPC.
         withFrameNanos { }
-        delay(600L)
+        delay(1200L)
+        if (autoSignInAttempted || isLoading) return@LaunchedEffect
+        autoSignInAttempted = true
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { user ->
+                isLoading = false
+                onAuthSuccess(user)
+            },
             onUnauthenticated = {},
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            },
             scope = scope,
         )
     }
@@ -280,12 +293,13 @@ fun AuthScreen(
                 onClick = {
                     errorMessage = null
                     isLoading = true
+                    autoSignInAttempted = true
                     onGoogleSignInClicked(
                         context = context,
                         credentialManager = credentialManager,
-                        onAuthSuccess = {
+                        onAuthSuccess = { user ->
                             isLoading = false
-                            onAuthSuccess()
+                            onAuthSuccess(user)
                         },
                         onAuthError = { msg ->
                             isLoading = false

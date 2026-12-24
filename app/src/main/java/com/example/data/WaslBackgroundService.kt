@@ -51,8 +51,8 @@ class WaslBackgroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        WaslNotificationHelper.ensureChannels(applicationContext)
         serviceScope.launch {
+            WaslNotificationHelper.ensureChannels(applicationContext)
             try {
                 WaslPreferences(applicationContext).notificationSoundEnabled.collect { enabled ->
                     soundEnabled = enabled
@@ -66,31 +66,45 @@ class WaslBackgroundService : Service() {
         if (intent?.action == ACTION_STOP) {
             detachListeners()
             stopForegroundCompat()
-            stopSelf()
+            stopSelfResult(startId)
             return START_NOT_STICKY
         }
 
-        val currentUser = Firebase.auth.currentUser
+        val currentUser = try {
+            Firebase.auth.currentUser
+        } catch (e: Exception) {
+            Log.w(TAG, "FirebaseAuth unavailable in background service", e)
+            null
+        }
         if (currentUser == null) {
             detachListeners()
             stopForegroundCompat()
-            stopSelf()
+            stopSelfResult(startId)
             return START_NOT_STICKY
         }
 
-        startForegroundCompat()
+        val enteredForeground = startForegroundCompat()
+        if (!enteredForeground && !WaslNotificationHelper.isAppInForeground) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
 
         if (attachedUid != currentUser.uid) {
             detachListeners()
             attachedUid = currentUser.uid
             attachListeners(currentUser.uid)
         }
-        return START_STICKY
+        return if (enteredForeground) START_STICKY else START_NOT_STICKY
     }
 
-    private fun startForegroundCompat() {
-        val notification = WaslNotificationHelper.buildServiceNotification(applicationContext)
-        try {
+    private fun startForegroundCompat(): Boolean {
+        val notification = try {
+            WaslNotificationHelper.buildServiceNotification(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to build foreground service notification", e)
+            return false
+        }
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceCompat.startForeground(
                     this,
@@ -101,9 +115,10 @@ class WaslBackgroundService : Service() {
             } else {
                 startForeground(WaslNotificationHelper.SERVICE_NOTIFICATION_ID, notification)
             }
+            true
         } catch (e: Exception) {
-            Log.w(TAG, "Unable to enter foreground mode", e)
-            stopSelf()
+            Log.w(TAG, "Unable to enter foreground mode (falling back safely)", e)
+            false
         }
     }
 
@@ -115,8 +130,13 @@ class WaslBackgroundService : Service() {
     }
 
     private fun attachListeners(uid: String) {
-        val databaseId = getString(R.string.firestore_database_id)
-        val db = FirebaseFirestore.getInstance(databaseId)
+        val db = try {
+            val databaseId = getString(R.string.firestore_database_id)
+            FirebaseFirestore.getInstance(databaseId)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire Firestore instance in background service", e)
+            return
+        }
 
         serviceScope.launch {
             try {
@@ -257,28 +277,31 @@ class WaslBackgroundService : Service() {
         private const val ACTION_STOP = "com.example.wasl.STOP_BG_SERVICE"
 
         fun start(context: Context) {
-            if (Firebase.auth.currentUser == null) return
+            val appCtx = context.applicationContext
+            val hasUser = try {
+                Firebase.auth.currentUser != null
+            } catch (_: Exception) {
+                false
+            }
+            if (!hasUser) return
+            if (!WaslNotificationHelper.isAppInForeground) return
+            if (!WaslNotificationHelper.hasNotificationPermission(appCtx)) return
             try {
-                val intent = Intent(context.applicationContext, WaslBackgroundService::class.java)
-                ContextCompat.startForegroundService(context.applicationContext, intent)
+                val intent = Intent(appCtx, WaslBackgroundService::class.java)
+                // Use startService() from foreground so onStartCommand promotes safely via startForegroundCompat()
+                // without risking a fatal ForegroundServiceDidNotStartInTimeException on restricted OEM ROMs.
+                appCtx.startService(intent)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to start background service", e)
             }
         }
 
         fun stop(context: Context) {
+            val appCtx = context.applicationContext
             try {
-                val intent = Intent(context.applicationContext, WaslBackgroundService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.applicationContext.startService(intent)
-            } catch (_: Exception) {
-                try {
-                    context.applicationContext.stopService(
-                        Intent(context.applicationContext, WaslBackgroundService::class.java)
-                    )
-                } catch (_: Exception) {
-                }
+                appCtx.stopService(Intent(appCtx, WaslBackgroundService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to stop background service", e)
             }
         }
     }

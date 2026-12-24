@@ -8,6 +8,7 @@ import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -62,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -83,7 +85,11 @@ import com.example.data.WaslBackgroundService
 import com.example.data.WaslNotificationHelper
 import com.example.data.WaslPreferences
 import com.example.data.WaslRepository
+import com.example.data.findActivity
 import com.example.data.performSignOut
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.ui.WaslViewModel
 import com.example.ui.screens.ActiveCallOverlay
 import com.example.ui.screens.AuthScreen
@@ -98,7 +104,6 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
 
 private enum class WaslTab(
     val label: String,
@@ -118,7 +123,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        WaslNotificationHelper.ensureChannels(applicationContext)
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            WaslNotificationHelper.ensureChannels(appCtx)
+        }
         launchIntent = intent
         setContent {
             WaslAppRoot(
@@ -162,7 +170,7 @@ private fun WaslAppRoot(
         val user = currentUser
         if (user == null) {
             AuthScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onAuthSuccess = { authedUser -> currentUser = authedUser },
             )
         } else {
             key(user.uid) {
@@ -240,7 +248,6 @@ private fun WaslAuthenticatedShell(
                     WaslNotificationHelper.isAppInForeground = true
                     WaslNotificationHelper.cancelIncomingCallNotification(context)
                     viewModel.startPresenceHeartbeat()
-                    WaslBackgroundService.start(context)
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     WaslNotificationHelper.isAppInForeground = false
@@ -258,16 +265,30 @@ private fun WaslAuthenticatedShell(
         }
     }
 
+    val isRinging = incomingCall != null
+    LaunchedEffect(isRinging) {
+        val activity = context.findActivity() ?: return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            activity.setShowWhenLocked(isRinging)
+            activity.setTurnScreenOn(isRinging)
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* optional grant, fallback tone still plays */ }
+    ) { granted ->
+        if (granted && WaslNotificationHelper.isAppInForeground) {
+            WaslBackgroundService.start(context)
+        }
+    }
 
     LaunchedEffect(Unit) {
-        WaslNotificationHelper.ensureChannels(context)
-        WaslBackgroundService.start(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !WaslNotificationHelper.hasNotificationPermission(context)
-        ) {
+        // Let initial frame & SurfaceSyncGroup commit before starting background service or permission dialog.
+        withFrameNanos { }
+        delay(1200L)
+        if (WaslNotificationHelper.hasNotificationPermission(context)) {
+            WaslBackgroundService.start(context)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

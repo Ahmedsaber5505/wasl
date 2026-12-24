@@ -324,6 +324,8 @@ object WaslNotificationHelper {
 
     fun cancelIncomingCallNotification(context: Context, callId: String? = null) {
         if (callId != null && activeRingingCallId != null && activeRingingCallId != callId) return
+        val hadActiveCall = activeRingingCallId != null || activeRingtone != null
+        if (!hadActiveCall && callId == null) return
         activeRingingCallId = null
         stopCallRingtoneAndVibration(context.applicationContext)
         try {
@@ -375,12 +377,14 @@ object WaslNotificationHelper {
     }
 
     fun stopCallRingtoneAndVibration(context: Context) {
+        val hadRingtone = activeRingtone != null
         try {
             activeRingtone?.stop()
         } catch (_: Exception) {
         } finally {
             activeRingtone = null
         }
+        if (!hadRingtone && activeRingingCallId == null) return
         try {
             getVibrator(context.applicationContext)?.cancel()
         } catch (_: Exception) {

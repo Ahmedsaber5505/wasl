@@ -42,12 +42,13 @@ private fun getDefaultWebClientId(context: Context): String? {
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (com.google.firebase.auth.FirebaseUser) -> Unit,
     onUnauthenticated: () -> Unit,
+    onAuthError: (String) -> Unit = {},
     scope: CoroutineScope,
 ) {
-    if (Firebase.auth.currentUser != null) {
-        onAuthSuccess()
+    Firebase.auth.currentUser?.let { existing ->
+        onAuthSuccess(existing)
         return
     }
     val activity = context.findActivity() ?: run {
@@ -61,7 +62,7 @@ fun attemptAutoSignIn(
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
-        .setAutoSelectEnabled(true)
+        .setAutoSelectEnabled(false)
         .build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(googleIdOption)
@@ -71,14 +72,30 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val result = Firebase.auth.signInWithCredential(
+                    GoogleAuthProvider.getCredential(token, null)
+                ).await()
+                val user = result.user ?: Firebase.auth.currentUser
+                if (user != null) {
+                    onAuthSuccess(user)
+                } else {
+                    onAuthError("تعذّر إكمال تسجيل الدخول بحساب Google. يرجى المحاولة يدوياً.")
+                    onUnauthenticated()
+                }
             } else {
                 onUnauthenticated()
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: GetCredentialCancellationException) {
+            Log.d("Auth", "Auto sign-in cancelled: ${e.message}")
+            onUnauthenticated()
+        } catch (e: Exception) {
+            Log.w("Auth", "Auto sign-in failed", e)
+            // Only surface an error if Credential Manager returned a real token/auth failure
+            if (e is com.google.firebase.auth.FirebaseAuthException) {
+                onAuthError(formatAuthError(e))
+            }
             onUnauthenticated()
         }
     }
@@ -87,17 +104,21 @@ fun attemptAutoSignIn(
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (com.google.firebase.auth.FirebaseUser) -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
 ) {
+    Firebase.auth.currentUser?.let { existing ->
+        onAuthSuccess(existing)
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("تعذّر تشغيل تسجيل الدخول من هذه الشاشة.")
         return
     }
     val clientId = getDefaultWebClientId(context) ?: run {
-        onAuthError("إعداد تسجيل الدخول بحساب Google غير مكتمل.")
+        onAuthError("إعداد تسجيل الدخول بحساب Google غير مكتمل في هذه النسخة.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -109,8 +130,15 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val result = Firebase.auth.signInWithCredential(
+                    GoogleAuthProvider.getCredential(token, null)
+                ).await()
+                val user = result.user ?: Firebase.auth.currentUser
+                if (user != null) {
+                    onAuthSuccess(user)
+                } else {
+                    onAuthError("تعذّر حفظ جلسة الدخول. يرجى المحاولة مرة أخرى.")
+                }
             } else {
                 onAuthError("نوع بيانات الاعتماد غير مدعوم.")
             }
@@ -121,8 +149,26 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "تعذّر تسجيل الدخول بحساب Google.")
+            onAuthError(formatAuthError(e))
         }
+    }
+}
+
+private fun formatAuthError(error: Exception): String {
+    val msg = error.message.orEmpty()
+    return when {
+        msg.contains("10:", ignoreCase = true) ||
+            msg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+            msg.contains("SHA-1", ignoreCase = true) ->
+            "تعذّر التحقق من بصمة التطبيق (SHA-1) في Google. يرجى التأكد من إضافة بصمة APK في Firebase."
+        msg.contains("network", ignoreCase = true) ||
+            msg.contains("timeout", ignoreCase = true) ->
+            "تعذّر الاتصال بخوادم Google. تحقق من اتصال الإنترنت وحاول مجدداً."
+        msg.contains("NoCredentialException", ignoreCase = true) ||
+            msg.contains("no credential", ignoreCase = true) ->
+            "لا يوجد حساب Google متاح على الجهاز حالياً. تأكد من تسجيل الدخول في إعدادات الهاتف."
+        else -> error.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: "تعذّر تسجيل الدخول بحساب Google."
     }
 }
 

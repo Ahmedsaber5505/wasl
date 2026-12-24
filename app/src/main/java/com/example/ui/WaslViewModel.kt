@@ -51,11 +51,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaslViewModel(
@@ -123,7 +125,7 @@ class WaslViewModel(
     val isMatchingContacts: StateFlow<Boolean> = _isMatchingContacts.asStateFlow()
 
     private val _chatPeerCache = MutableStateFlow<Map<String, DirectoryEntry>>(emptyMap())
-    private val peerObserverJobs = mutableMapOf<String, Job>()
+    private val peerObserverJobs = ConcurrentHashMap<String, Job>()
     private val _presenceTick = MutableStateFlow(System.currentTimeMillis())
     private var heartbeatJob: Job? = null
 
@@ -153,6 +155,8 @@ class WaslViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
     private val directoryFlow: Flow<List<DirectoryEntry>> = repository.observeContacts(currentUserId)
+    private val chatsFlow: Flow<List<ChatThread>> = repository.observeChats(currentUserId)
+    private val chatPrefsFlow: Flow<Map<String, ChatPref>> = repository.observeChatPrefs(currentUserId)
 
     val directoryState: StateFlow<UiState<List<DirectoryEntry>>> = combine(
         directoryFlow,
@@ -170,7 +174,6 @@ class WaslViewModel(
                     updatedAt = live.updatedAt,
                 )
             } else {
-                ensureChatPeerLoaded(contact.userId)
                 contact.copy(online = false)
             }
         }
@@ -178,8 +181,8 @@ class WaslViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
     val chatsState: StateFlow<UiState<List<ChatListItem>>> = combine(
-        repository.observeChats(currentUserId),
-        repository.observeChatPrefs(currentUserId),
+        chatsFlow,
+        chatPrefsFlow,
         _chatPeerCache,
         _presenceTick,
     ) { chats, prefs, peerCache, nowMs ->
@@ -188,9 +191,6 @@ class WaslViewModel(
             var peerLastSeen: com.google.firebase.Timestamp? = null
             val resolvedChat = if (chat.chatType == com.example.data.ChatType.DIRECT.name) {
                 val peerUid = chat.memberUids.firstOrNull { it != currentUserId }
-                if (!peerUid.isNullOrBlank()) {
-                    ensureChatPeerLoaded(peerUid)
-                }
                 val peer = peerUid?.let { peerCache[it] }
                 if (peer != null) {
                     peerOnline = PresenceUtils.isOnlineNow(peer.online, peer.updatedAt, nowMs)
@@ -230,24 +230,28 @@ class WaslViewModel(
     private fun ensureChatPeerLoaded(peerUid: String) {
         if (peerUid.isBlank() || peerUid == currentUserId) return
         if (peerObserverJobs.containsKey(peerUid)) return
-        if (peerObserverJobs.size >= MAX_LIVE_PEER_OBSERVERS) {
+        val job = if (peerObserverJobs.size >= MAX_LIVE_PEER_OBSERVERS) {
             // One-shot fallback beyond cap to avoid excessive listeners
-            peerObserverJobs[peerUid] = viewModelScope.launch {
+            viewModelScope.launch {
                 val entry = repository.getDirectoryEntry(peerUid)
                 if (entry != null) {
                     _chatPeerCache.value = _chatPeerCache.value + (peerUid to entry)
                 }
             }
-            return
-        }
-        peerObserverJobs[peerUid] = viewModelScope.launch {
-            repository.observeDirectoryEntry(peerUid)
-                .catch { emit(null) }
-                .collect { entry ->
-                    if (entry != null) {
-                        _chatPeerCache.value = _chatPeerCache.value + (peerUid to entry)
+        } else {
+            viewModelScope.launch {
+                repository.observeDirectoryEntry(peerUid)
+                    .catch { emit(null) }
+                    .collect { entry ->
+                        if (entry != null) {
+                            _chatPeerCache.value = _chatPeerCache.value + (peerUid to entry)
+                        }
                     }
-                }
+            }
+        }
+        val existing = peerObserverJobs.putIfAbsent(peerUid, job)
+        if (existing != null) {
+            job.cancel()
         }
     }
 
@@ -282,7 +286,28 @@ class WaslViewModel(
             }
         }
         viewModelScope.launch {
-            WaslNotificationHelper.ensureChannels(appContext)
+            combine(
+                directoryFlow.catch { emit(emptyList()) },
+                chatsFlow.catch { emit(emptyList()) },
+            ) { contacts, chats ->
+                buildSet {
+                    contacts.forEach { if (it.userId.isNotBlank() && it.userId != currentUserId) add(it.userId) }
+                    chats.forEach { chat ->
+                        if (chat.chatType == com.example.data.ChatType.DIRECT.name) {
+                            chat.memberUids.firstOrNull { it != currentUserId }?.let { add(it) }
+                        }
+                    }
+                }
+            }
+                .distinctUntilChanged()
+                .collect { peerUids ->
+                    peerUids.forEach { ensureChatPeerLoaded(it) }
+                }
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                WaslNotificationHelper.ensureChannels(appContext)
+            }
             chatsState
                 .collect { state ->
                     if (state !is UiState.Success) return@collect
